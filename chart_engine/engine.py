@@ -197,7 +197,8 @@ class AstroEngine:
             additional = AdditionalDashaSystems.calculate_all(b_dt, moon_lon, asc_sign_idx, planet_signs)
             for sys_name, periods in additional.items():
                 dasha_timeline[sys_name] = [p.to_dict() for p in periods]
-            optional_dasha_status["additional_dashas"] = "calculated; experimental; external validation pending"
+            optional_dasha_status["additional_dashas"] = "experimental_placeholder; no unverified timelines emitted"
+            optional_dasha_status.update(AdditionalDashaSystems.component_status())
         except Exception as exc:
             optional_dasha_status["additional_dashas"] = f"calculation_failed:{type(exc).__name__}"
 
