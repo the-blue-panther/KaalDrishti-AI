@@ -83,23 +83,15 @@ class GrahaDrishtiEngine:
     @classmethod
     def calculate_aspect_strength(cls, asp_planet: Planet, from_house: int, to_house: int) -> float:
         """Calculate aspect strength from a planet to a target house."""
+        if not 1 <= from_house <= 12 or not 1 <= to_house <= 12:
+            raise ValueError("Planetary house numbers must be in 1..12")
         rel = cls._rel_house(from_house, to_house)
-        special = SPECIAL_ASPECTS.get(asp_planet, [])
-        all_aspect = [7] + special
-
-        if rel in all_aspect:
+        special = set(SPECIAL_ASPECTS.get(asp_planet, []))
+        if rel == 7 or rel in special:
             return FULL_ASPECT
-
-        for ah in all_aspect:
-            diff = min(abs(rel - ah), 12 - abs(rel - ah))
-            if diff == 1:
-                return THREE_QUARTER
-            elif diff == 2:
-                return HALF
-            elif diff == 3:
-                return QUARTER
-
-        return 0.0
+        partial = {3: QUARTER, 4: THREE_QUARTER, 5: HALF,
+                   8: THREE_QUARTER, 9: HALF, 10: QUARTER}
+        return partial.get(rel, 0.0)
 
     @classmethod
     def calculate_aspect_matrix(cls, planet_houses: Dict[str, int]) -> AspectResult:
@@ -184,7 +176,7 @@ class GrahaDrishtiEngine:
                     net += strength
                 elif p in MALEFICS:
                     net -= strength * 0.5
-            drik[planet] = max(0.0, min(60.0, 30.0 + net))
+            drik[planet] = max(-60.0, min(60.0, net))
         return {k: round(v, 1) for k, v in drik.items()}
 
 

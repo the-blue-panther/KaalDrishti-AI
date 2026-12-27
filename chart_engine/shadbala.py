@@ -17,6 +17,7 @@ Reference: Brihat Parashara Hora Shastra, Chapter 27
 
 from dataclasses import dataclass
 from typing import Dict, Optional
+from chart_engine.angle_utils import normalize_deg
 from enum import Enum
 
 
@@ -490,43 +491,31 @@ class ShadbalaEngine:
 
         # 2. Paksha Bala (Lunar phase) - Max 30
         # Waxing moon = benefics strong; Waning moon = malefics strong
-        moon_sun_diff = (moon_longitude - sun_longitude) % 360
-        is_waxing = moon_sun_diff < 180
-
+        phase = normalize_deg(moon_longitude - sun_longitude)
+        arc = phase if phase <= 180.0 else 360.0 - phase
         benefics = {Planet.JUPITER, Planet.VENUS, Planet.MERCURY, Planet.MOON}
         malefics = {Planet.SUN, Planet.MARS, Planet.SATURN}
-
+        max_paksha = 30.0
         if planet in benefics:
-            paksha = 30.0 * (1.0 - abs(moon_sun_diff - 0) / 180.0) if is_waxing else 30.0 * (abs(moon_sun_diff - 180) / 180.0)
+            paksha = max_paksha * (arc / 180.0)
         elif planet in malefics:
-            paksha = 30.0 * (abs(moon_sun_diff - 180) / 180.0) if is_waxing else 30.0 * (1.0 - abs(moon_sun_diff - 180) / 180.0)
+            paksha = max_paksha * (1.0 - arc / 180.0)
         else:
-            paksha = 15.0
+            paksha = max_paksha / 2.0
 
         # 3. Tribhaga Bala - Simplified: 30 Virupas max for all (evenly distributed)
         tribhaga = 30.0 if planet in [Planet.MERCURY, Planet.JUPITER] else 15.0
 
-        # 4. Abda Bala (Year lord) - 15 Virupas max, simplified
-        year_lords = [Planet.SUN, Planet.MOON, Planet.MARS, Planet.MERCURY,
-                      Planet.JUPITER, Planet.VENUS, Planet.SATURN]
-        year_lord = year_lords[(year - 1) % 7]  # Simplified cyclic year lord
-        abda = 15.0 if planet == year_lord else 0.0
-
-        # 5. Masa Bala (Month lord) - 30 Virupas max, simplified
-        # Use tithi-based month allocation
-        masa = 15.0  # Default moderate
-
-        # 6. Vara Bala (Day lord) - 45 Virupas max
-        # Simplified: based on the birth day of week
-        vara = 30.0  # Default
-
-        # 7. Ayana Bala (Solstice declination effect) - 30 Virupas max
-        # Simplified: Sun's declination effect
-        ayana = 15.0
+        # Birth-year/month/weekday lordship and solar declination are not
+        # available in this legacy signature. Do not inject constant fake
+        # scores; those components remain zero until the caller supplies data.
+        abda = 0.0
+        masa = 0.0
+        vara = 0.0
+        ayana = 0.0
 
         total = nathonnatha + paksha + tribhaga + abda + masa + vara + ayana
-
-        return min(total, 102.0)  # Cap at theoretical maximum
+        return max(0.0, total)
 
     # ================================================================
     # 4. CHESTA BALA (Motional Strength) - Max 60 Virupas
@@ -552,22 +541,15 @@ class ShadbalaEngine:
             Planet.SATURN: 0.034,
         }
 
+        if planet in {Planet.SUN, Planet.MOON}:
+            # BPHS treats the Sun through Ayana Bala and the Moon through
+            # Paksha Bala rather than this planetary Chesta speed proxy.
+            return 0.0
         mean = mean_motions.get(planet, 1.0)
-
-        if is_retrograde:
-            # Retrograde planets: chesta bala = speed * factor
-            abs_speed = abs(speed_deg_per_day)
-            chesta = min(60.0, abs_speed * 60.0 / mean)
-        else:
-            # Direct motion: faster than mean = stronger
-            if speed_deg_per_day > mean:
-                chesta = min(60.0, (speed_deg_per_day / mean) * 30.0)
-            elif speed_deg_per_day > 0:
-                chesta = (speed_deg_per_day / mean) * 15.0
-            else:
-                chesta = 0.0
-
-        return chesta
+        if not math.isfinite(float(speed_deg_per_day)) or mean <= 0:
+            raise ValueError("Planetary speed must be finite and mean motion positive")
+        ratio = abs(speed_deg_per_day) / mean if is_retrograde else max(0.0, speed_deg_per_day) / mean
+        return min(60.0, 30.0 * ratio)
 
     # ================================================================
     # 5. NAISARGIKA BALA (Natural Strength) - Constant per planet
@@ -617,16 +599,21 @@ class ShadbalaEngine:
                 asp_house = int(asp_lon % 360 // 30) + 1
 
             # Calculate house difference
-            diff = (asp_house - planet_house) % 12
-
-            # Check if aspect applies
-            aspect_strength = 0.0
-            special_aspects = SPECIAL_ASPECTS.get(asp_planet, [])
-
-            if (diff + 1) in special_aspects:  # +1 because diff is 0-indexed offset
+            if not 1 <= int(asp_house) <= 12 or not 1 <= int(planet_house) <= 12:
+                raise ValueError("Planetary house numbers must be in 1..12")
+            # Direction is measured from the aspecting planet to the target.
+            relative_house = ((planet_house - asp_house) % 12) + 1
+            special_aspects = set(SPECIAL_ASPECTS.get(asp_planet, []))
+            if relative_house == 7 or relative_house in special_aspects:
                 aspect_strength = FULL_ASPECT_VALUE
-            elif diff == 6:  # 7th house aspect (all planets)
-                aspect_strength = FULL_ASPECT_VALUE
+            else:
+                partial_strengths = {3: FULL_ASPECT_VALUE * 0.25,
+                                     4: FULL_ASPECT_VALUE * 0.75,
+                                     5: FULL_ASPECT_VALUE * 0.5,
+                                     8: FULL_ASPECT_VALUE * 0.75,
+                                     9: FULL_ASPECT_VALUE * 0.5,
+                                     10: FULL_ASPECT_VALUE * 0.25}
+                aspect_strength = partial_strengths.get(relative_house, 0.0)
 
             if aspect_strength > 0:
                 if asp_planet in benefics:
@@ -634,8 +621,8 @@ class ShadbalaEngine:
                 elif asp_planet in malefics:
                     total_drik -= aspect_strength * 0.5  # Malefic aspect = reduced benefit
 
-        # Normalize to 0-60 range
-        return max(0.0, min(60.0, 30.0 + total_drik))
+        # Return the signed net Drishti contribution; no artificial +30 offset.
+        return max(-60.0, min(60.0, total_drik))
 
     @staticmethod
     def get_house_from_lon(lon: float, all_lons: Dict[str, float]) -> int:
