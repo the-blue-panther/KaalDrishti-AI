@@ -33,10 +33,6 @@ NAKSHATRAS = [
     "Shatabhisha", "Purva Bhadrapada", "Uttara Bhadrapada", "Revati"
 ]
 
-# Approximate KP ayanamsa reference for 2026.
-# This module uses a simplified linear model; exact KP ayanamsa is date-dependent.
-KP_AYANAMSA_2026 = 24.12  # degrees
-
 
 @dataclass
 class SubLord:
@@ -160,24 +156,34 @@ class KPSystem:
         """Calculate the 4 ruling planets at query time."""
         ruling = {}
 
-                # 1. Day Lord (Vara lord)
-        # Vedic Vaar index is explicitly Sunday=0 ... Saturday=6.
+                if not 0 <= int(day_of_week) <= 6:
+            raise ValueError("day_of_week must be Vedic Vaar index 0..6 (Sunday=0)")
         day_lords = ["Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn"]
-        ruling["day_lord"] = day_lords[day_of_week % 7]
+        ruling["day_lord"] = day_lords[int(day_of_week)]
+        if query_datetime is not None:
+            query_utc = (query_datetime.replace(tzinfo=timezone.utc)
+                         if query_datetime.tzinfo is None or query_datetime.utcoffset() is None
+                         else query_datetime.astimezone(timezone.utc))
+            ruling["query_datetime_utc"] = query_utc.isoformat()
 
         # 2. Moon's star lord
-        moon_lon = planet_longitudes.get("Moon", 0.0)
+        if "Moon" not in planet_longitudes:
+            raise ValueError("Moon longitude required for KP ruling planets")
+        moon_lon = normalize_deg(planet_longitudes["Moon"])
         moon_sub = cls.get_sub_lord(moon_lon)
         ruling["moon_star_lord"] = moon_sub.vimshottari_lord
         ruling["moon_sub_lord"] = moon_sub.sub_lord
 
         # 3. Moon's sign lord
-        moon_sign_idx = int(moon_lon // 30)
+        moon_sign_idx = partition_index(moon_lon, 360.0, 12, wrap=True)
         sign_lords = ["Mars", "Venus", "Mercury", "Moon", "Sun", "Mercury",
                       "Venus", "Mars", "Jupiter", "Saturn", "Saturn", "Jupiter"]
         ruling["moon_sign_lord"] = sign_lords[moon_sign_idx]
 
         # 4. Ascendant star lord
+        ascendant_lon = normalize_deg(ascendant_lon)
+        asc_sign_idx = partition_index(ascendant_lon, 360.0, 12, wrap=True)
+        ruling["ascendant_sign_lord"] = sign_lords[asc_sign_idx]
         asc_sub = cls.get_sub_lord(ascendant_lon)
         ruling["ascendant_star_lord"] = asc_sub.vimshottari_lord
         ruling["ascendant_sub_lord"] = asc_sub.sub_lord
@@ -200,6 +206,10 @@ class KPSystem:
         the star-lord hierarchy.
         """
         house_lords = house_lords or {}
+        if any(not 1 <= int(house) <= 12 for house in planet_houses.values()):
+            raise ValueError("All KP planet houses must be in 1..12")
+        if any(not 1 <= int(house) <= 12 for house in house_lords):
+            raise ValueError("All KP house-lord keys must be in 1..12")
         significators = {planet: set() for planet in planet_houses}
         for planet, occupied_house in planet_houses.items():
             if planet not in planet_sub_lords:

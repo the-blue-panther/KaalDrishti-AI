@@ -221,6 +221,12 @@ class AstroEngine:
             planet: (ZODIAC_ORDER.index(ZodiacSign(sign)) - natal_ascendant_index) % 12 + 1
             for planet, sign in current_transits.items()
         }
+        query_panchang = AstrologicalDerivation.calculate_panchang(
+            transit_snapshot["julian_day_ut"],
+            transit_longitudes["Sun"],
+            transit_longitudes["Moon"],
+            lat, lon, tz=timezone_name,
+        )
 
         # Phase 7: Uncertainty Quantification (Monte Carlo +/- 5 mins).
         # Keep the process-global sidereal mode protected during each batch.
@@ -369,7 +375,7 @@ class AstroEngine:
                 kp_planet_lons, kp_planet_houses, kp_ascendant_lon,
                 cusp_longitudes=kp_cusp_longitudes,
                 query_datetime=reference_local_dt,
-                day_of_week=panchang["vaar_index"],
+                day_of_week=query_panchang["vaar_index"],
                 year=birth_local_dt.year,
                 jd_ut=jd_ut,
                 kp_ayanamsa=kp_ayanamsa,
@@ -384,7 +390,7 @@ class AstroEngine:
                     kp_planet_lons, kp_planet_houses, kp_ascendant_lon,
                     cusp_longitudes=None,
                     query_datetime=reference_local_dt,
-                    day_of_week=panchang["vaar_index"],
+                    day_of_week=query_panchang["vaar_index"],
                     year=birth_local_dt.year,
                     jd_ut=jd_ut,
                     kp_ayanamsa=kp_ayanamsa,
