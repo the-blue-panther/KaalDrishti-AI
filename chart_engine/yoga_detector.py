@@ -93,7 +93,9 @@ class YogaDetector:
                    dignities: Optional[Dict[str, str]] = None,
                    house_lords: Optional[Dict[int, str]] = None,
                    aspects: Optional[Dict[str, Dict[str, float]]] = None,
-                   combust_planets: Optional[Set[str]] = None) -> YogaResult:
+                   combust_planets: Optional[Set[str]] = None,
+                   gender: Optional[str] = None,
+                   is_day_birth: Optional[bool] = None) -> YogaResult:
         """Detect all yogas from chart data."""
         result = YogaResult()
         ph = planet_houses
@@ -363,16 +365,29 @@ class YogaDetector:
             result.detected_yogas.append({"name": "Lagnadhi Yoga", "type": "Auspicious", "effect": "Strong personality, charisma, natural leadership"})
 
         # ================================================================
-        # 20. MAHABHAGYA YOGA (Day: Sun+Jupiter+Venus in odd; Night: Moon+Mars+Saturn in even)
-        # ================================================================
-        if planet_signs and "Sun" in ph:
-            sun_sign_idx = planet_signs.get("Sun", 0)
-            is_day = (sun_sign_idx % 2 == 0)
-            if is_day:
-                if "Sun" in ph and "Jupiter" in ph and "Venus" in ph:
-                    odd_ok = all(planet_signs.get(p, 0) % 2 == 0 for p in ["Sun", "Jupiter", "Venus"])
-                    if odd_ok:
-                        result.detected_yogas.append({"name": "Mahabhagya Yoga", "type": "Auspicious", "effect": "Extreme fortune, royal status, prosperity"})
+        # 20. MAHABHAGYA YOGA
+        # Day: male native with Sun/Jupiter/Venus in odd signs.
+        # Night: female native with Moon/Mars/Saturn in even signs.
+        if planet_signs and is_day_birth is not None and gender:
+            gender_key = gender.strip().lower()
+            if is_day_birth and gender_key in {"male", "m", "man"}:
+                required = ("Sun", "Jupiter", "Venus")
+                if all(p in planet_signs for p in required) and all(
+                    planet_signs[p] % 2 == 0 for p in required
+                ):
+                    result.detected_yogas.append({
+                        "name": "Mahabhagya Yoga", "type": "Auspicious",
+                        "effect": "Traditional day-birth Mahabhagya configuration",
+                    })
+            elif (not is_day_birth) and gender_key in {"female", "f", "woman"}:
+                required = ("Moon", "Mars", "Saturn")
+                if all(p in planet_signs for p in required) and all(
+                    planet_signs[p] % 2 == 1 for p in required
+                ):
+                    result.detected_yogas.append({
+                        "name": "Mahabhagya Yoga", "type": "Auspicious",
+                        "effect": "Traditional night-birth Mahabhagya configuration",
+                    })
 
         # ================================================================
         # COMPILE RESULTS

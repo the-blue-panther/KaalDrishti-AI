@@ -331,13 +331,11 @@ class AstroEngine:
         kp_ascendant_lon = ascendant_lon
         kp_planet_houses = dict(planet_houses_for_av)
         kp_house_lords = {}
+        with swiss_ephemeris_session(swe.SIDM_LAHIRI):
+            lahiri_ayanamsa = float(swe.get_ayanamsa_ut(jd_ut))
         try:
             with swiss_ephemeris_session(swe.SIDM_KRISHNAMURTI):
                 kp_ayanamsa = float(swe.get_ayanamsa_ut(jd_ut))
-                lahiri_ayanamsa = float(swe.get_ayanamsa_ut(jd_ut)) if False else None
-                # Recompute Lahiri inside its own guarded session after KP.
-            with swiss_ephemeris_session(swe.SIDM_LAHIRI):
-                lahiri_ayanamsa = float(swe.get_ayanamsa_ut(jd_ut))
             with swiss_ephemeris_session(swe.SIDM_KRISHNAMURTI):
                 kp_cusps, kp_ascmc = swe.houses_ex(
                     jd_ut, lat, lon, b'P', swe.FLG_SIDEREAL
@@ -421,6 +419,22 @@ class AstroEngine:
             vaar_index=panchang["vaar_index"], current_year=reference_local_dt.year,
         )
 
+        # Yoga detection (including the day/night and gender branch of
+        # Mahabhagya) now consumes the same canonical chart context.
+        from chart_engine.yoga_detector import YogaDetector
+        yoga_result = YogaDetector.detect_all(
+            planet_houses_for_av,
+            planet_signs=planet_signs,
+            house_lords=house_lords_for_jaimini,
+            aspects=aspect_result.aspect_matrix,
+            combust_planets={
+                name for name, combust in combustion_result.combustion_status.items()
+                if combust
+            },
+            gender=gender,
+            is_day_birth=panchang.get("is_day_birth"),
+        )
+
         # Phase 17: Navatara Chakra (Nine-Star Compatibility Wheel) — NEW
         from chart_engine.navatara import NavataraChakra
         navatara_result = NavataraChakra.calculate(
@@ -447,6 +461,7 @@ class AstroEngine:
                 reference_time_utc=reference_time_utc,
                 julian_day=jd_ut,
                 sidereal_mode="Lahiri",
+                node_model="True Node" if node_model == "true" else "Mean Node",
                 ephemeris_source=_ephemeris_source(raw_states, swe),
                 ephemeris_version=str(swe.version),
                 timezone_data_version=pytz.__version__,
@@ -468,6 +483,7 @@ class AstroEngine:
                     "combustion_and_planetary_war": "threshold_and_latitude_wiring_tested; combustion thresholds school-specific; severity_penalty heuristic",
                     "special_predictive_features": "heuristic; not outcome-validated",
                     "transits": "historically_replayable; sidereal_longitudes_and_natal_whole_sign_houses_exposed; ingress_timing_available; astrological_effect_rules_not_validated",
+                    "yoga_detector": "calculated; Mahabhagya day/night branch wired; rule-by-rule external verification pending",
                     "uncertainty_score": "5-minute ascendant sensitivity only; not a probability",
                 },
                 ayanamsa=lahiri_ayanamsa,
@@ -505,6 +521,7 @@ class AstroEngine:
             special_features=special_features_result.to_dict(),
             predictive_tech=predictive_tech_result.to_dict(),
             navatara_chakra=navatara_result,
+            yogas=yoga_result.to_dict(),
         )
 
 if __name__ == "__main__":
