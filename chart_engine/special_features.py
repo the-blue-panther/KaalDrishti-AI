@@ -202,7 +202,7 @@ class SpecialFeaturesEngine:
 
         return {"Dhooma": round(dhooma, 2), "Vyatipata": round(vyatipata, 2),
                 "Parivesha": round(parivesha, 2), "Indrachapa": round(indrachapa, 2),
-                "Upaketu": round(upaketu, 2), "Gulika": round(gulika, 2), "Kala": round(kala, 2)}
+                "Upaketu": round(upaketu, 2), "Gulika": None, "Kala": None}
 
     # ================================================================
     # 5. SPECIAL LAGNAS
@@ -296,7 +296,7 @@ class SpecialFeaturesEngine:
                 (name for low, high, name in ranges if low <= degree < high),
                 "Unknown",
             )
-            if planet not in sign_lords:
+            if planet in exaltation:
                 sign_lord = sign_lords[sign_idx]
                 if sign_idx == exaltation.get(planet, -1) or sign_idx in own_signs.get(planet, set()):
                     jagradadi = "Jagrat (Awake)"
