@@ -1,77 +1,107 @@
-from datetime import datetime, timedelta
+"""Ashtottari Dasha with explicit 28-star Abhijit-adjusted longitude arcs."""
+from datetime import datetime, timedelta, timezone
+
+from chart_engine.angle_utils import normalize_deg
 
 ASHTOTTARI_LORDS = [
     ("Sun", 6), ("Moon", 15), ("Mars", 8), ("Mercury", 17),
-    ("Saturn", 10), ("Jupiter", 19), ("Rahu", 12), ("Venus", 21)
+    ("Saturn", 10), ("Jupiter", 19), ("Rahu", 12), ("Venus", 21),
+]
+DAYS_IN_YEAR = 365.2425
+NAKSHATRA_SPAN = 360.0 / 27.0
+ABHIJIT_START = 276.0 + 40.0 / 60.0
+ABHIJIT_END = 280.0 + 53.0 / 60.0 + 20.0 / 3600.0
+
+# Contiguous lord arcs, in cyclic order. Abhijit replaces part of Uttara
+# Ashadha/Shravana inside Saturn's four-star allocation, without changing
+# the overall Saturn longitude span.
+ASHTOTTARI_GROUP_ARCS = [
+    ("Sun", 5 * NAKSHATRA_SPAN, 9 * NAKSHATRA_SPAN),
+    ("Moon", 9 * NAKSHATRA_SPAN, 12 * NAKSHATRA_SPAN),
+    ("Mars", 12 * NAKSHATRA_SPAN, 16 * NAKSHATRA_SPAN),
+    ("Mercury", 16 * NAKSHATRA_SPAN, 19 * NAKSHATRA_SPAN),
+    ("Saturn", 19 * NAKSHATRA_SPAN, 22 * NAKSHATRA_SPAN),
+    ("Jupiter", 22 * NAKSHATRA_SPAN, 25 * NAKSHATRA_SPAN),
+    ("Rahu", 25 * NAKSHATRA_SPAN, 2 * NAKSHATRA_SPAN),
+    ("Venus", 2 * NAKSHATRA_SPAN, 5 * NAKSHATRA_SPAN),
 ]
 
-# Standard Ashtottari maps 28 Nakshatras (including Abhijit) to 8 lords.
-# 1. Sun: 4 Nakshatras
-# 2. Moon: 3 Nakshatras
-# 3. Mars: 4 Nakshatras
-# 4. Mercury: 3 Nakshatras
-# 5. Saturn: 4 Nakshatras
-# 6. Jupiter: 3 Nakshatras
-# 7. Rahu: 4 Nakshatras
-# 8. Venus: 3 Nakshatras
-# Since this requires complex Abhijit intercalation (between U.Ashadha and Shravana),
-# we provide an approximated Ecliptic boundary mapping that allocates the 108 years directly proportional to the remaining degrees.
+
+def _utc(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
 
 class AshtottariDasha:
     @staticmethod
-    def calculate_dashas(moon_longitude_sidereal: float, birth_datetime: datetime) -> list[dict]:
-        NAKSHATRA_SPAN = 360.0 / 27.0
-        # Determine current Nakshatra
-        nakshatra_index = int(moon_longitude_sidereal // NAKSHATRA_SPAN)
+    def _lord_and_balance(moon_longitude_sidereal: float) -> tuple[int, float]:
+        lon = normalize_deg(moon_longitude_sidereal)
+        for i, (_lord, start, end) in enumerate(ASHTOTTARI_GROUP_ARCS):
+            span = (end - start) % 360.0
+            offset = (lon - start) % 360.0
+            if offset < span:
+                return i, max(0.0, min(1.0, (span - offset) / span))
+        raise RuntimeError("Unable to assign longitude to an Ashtottari lord arc")
 
-        # Approximate Ashtottari starting lord mapping (without Abhijit for simplicity, using Ardra start standard)
-        # Sequence offset from Ardra (Index 5 in 0-26)
-        shifted_index = (nakshatra_index - 5) % 27
-        if shifted_index < 4: lord_index = 0
-        elif shifted_index < 7: lord_index = 1
-        elif shifted_index < 11: lord_index = 2
-        elif shifted_index < 14: lord_index = 3
-        elif shifted_index < 18: lord_index = 4
-        elif shifted_index < 21: lord_index = 5
-        elif shifted_index < 25: lord_index = 6
-        else: lord_index = 7
+    @staticmethod
+    def calculate_dashas(
+        moon_longitude_sidereal: float,
+        birth_datetime: datetime,
+        sun_longitude: float | None = None,
+        is_day_birth: bool | None = None,
+        rahu_in_kendra: bool | None = None,
+    ) -> list[dict]:
+        """Build one 108-year cycle; balance uses the entire lord's star arc.
 
+        Applicability follows Krishna-Paksha day / Shukla-Paksha night, with
+        the optional Rahu-in-Kendra condition as an alternative.
+        """
+        birth = _utc(birth_datetime)
+        lord_index, remaining_fraction = AshtottariDasha._lord_and_balance(
+            moon_longitude_sidereal
+        )
         birth_lord, lord_years = ASHTOTTARI_LORDS[lord_index]
-        degrees_elapsed = moon_longitude_sidereal % NAKSHATRA_SPAN
-        fraction_remaining = (NAKSHATRA_SPAN - degrees_elapsed) / NAKSHATRA_SPAN
-        balance_years = fraction_remaining * lord_years
+        balance_years = remaining_fraction * lord_years
 
-        timeline = []
-        DAYS_IN_YEAR = 365.2425
-        current_date = birth_datetime
-
-        first_dasha_end = current_date + timedelta(days=balance_years * DAYS_IN_YEAR)
-        first_dasha_start = first_dasha_end - timedelta(days=lord_years * DAYS_IN_YEAR)
-
-        timeline.append({
+        first_end = birth + timedelta(days=balance_years * DAYS_IN_YEAR)
+        first_start = first_end - timedelta(days=lord_years * DAYS_IN_YEAR)
+        timeline = [{
             "system": "Ashtottari",
             "lord": birth_lord,
-            "start": first_dasha_start.strftime("%d-%b, %Y"),
-            "end": first_dasha_end.strftime("%d-%b, %Y"),
+            "start": first_start.strftime("%d-%b, %Y"),
+            "end": first_end.strftime("%d-%b, %Y"),
+            "start_exact": first_start.isoformat(),
+            "end_exact": first_end.isoformat(),
             "duration_years": lord_years,
-            "balance_years": balance_years
-        })
+            "balance_years": balance_years,
+        }]
 
-        current_date = first_dasha_end
-
-        # Calculate next 108 years (1 full cycle)
-        for i in range(1, 8):
-            next_idx = (lord_index + i) % 8
-            lord_name, duration = ASHTOTTARI_LORDS[next_idx]
-            end_date = current_date + timedelta(days=duration * DAYS_IN_YEAR)
+        current = first_end
+        for offset in range(1, 8):
+            next_index = (lord_index + offset) % 8
+            lord_name, duration = ASHTOTTARI_LORDS[next_index]
+            end_date = current + timedelta(days=duration * DAYS_IN_YEAR)
             timeline.append({
                 "system": "Ashtottari",
                 "lord": lord_name,
-                "start": current_date.strftime("%d-%b, %Y"),
+                "start": current.strftime("%d-%b, %Y"),
                 "end": end_date.strftime("%d-%b, %Y"),
+                "start_exact": current.isoformat(),
+                "end_exact": end_date.isoformat(),
                 "duration_years": duration,
-                "balance_years": 0.0
+                "balance_years": 0.0,
             })
-            current_date = end_date
+            current = end_date
 
+        applicable = None
+        if sun_longitude is not None and is_day_birth is not None:
+            elongation = normalize_deg(moon_longitude_sidereal - sun_longitude)
+            shukla_paksha = elongation < 180.0
+            paksha_time_rule = (not shukla_paksha and is_day_birth) or (
+                shukla_paksha and not is_day_birth
+            )
+            applicable = bool(paksha_time_rule or rahu_in_kendra is True)
+        for period in timeline:
+            period["is_applicable"] = applicable
         return timeline

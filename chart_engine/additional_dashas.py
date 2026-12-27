@@ -18,7 +18,7 @@ Reference: BPHS Chapters 48-54, Jaimini Sutras
 
 from typing import Dict, List, Optional
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 
 @dataclass
@@ -213,45 +213,20 @@ class AdditionalDashaSystems:
     def calculate_all(cls, birth: datetime, moon_lon: float,
                       asc_sign_idx: int = 0,
                       planet_signs: Optional[Dict[str, int]] = None) -> Dict[str, List[DashaPeriod]]:
-        if planet_signs is None:
-            planet_signs = {}
+        """Quarantine unverified systems instead of returning fabricated timelines."""
+        systems = ("Narayana", "Shoola", "Trikona", "Drig", "Panchottari",
+                   "Dwadashottari", "Mandook", "Karaka")
+        return {name: [] for name in systems}
 
-        result = {}
-        try:
-            result["Narayana"] = cls.narayana_dasha(birth, asc_sign_idx, planet_signs)
-        except Exception:
-            result["Narayana"] = []
-        try:
-            result["Shoola"] = cls.shoola_dasha(birth, asc_sign_idx)
-        except Exception:
-            result["Shoola"] = []
-        try:
-            result["Trikona"] = cls.trikona_dasha(birth, asc_sign_idx, planet_signs)
-        except Exception:
-            result["Trikona"] = []
-        try:
-            result["Drig"] = cls.drig_dasha(birth, moon_lon)
-        except Exception:
-            result["Drig"] = []
-        try:
-            result["Panchottari"] = cls.panchottari_dasha(birth)
-        except Exception:
-            result["Panchottari"] = []
-        try:
-            venus_idx = planet_signs.get("Venus", 6)
-            result["Dwadashottari"] = cls.dwadashottari_dasha(birth, venus_idx)
-        except Exception:
-            result["Dwadashottari"] = []
-        try:
-            result["Mandook"] = cls.mandook_dasha(birth, asc_sign_idx, planet_signs)
-        except Exception:
-            result["Mandook"] = []
-        try:
-            result["Karaka"] = cls.karaka_dasha(birth)
-        except Exception:
-            result["Karaka"] = []
+    @staticmethod
+    def component_status() -> Dict[str, str]:
+        """Machine-readable status for systems awaiting classical reference verification."""
+        return {
+            name: "experimental_placeholder: sequence and applicability require reference-chart verification"
+            for name in ("Narayana", "Shoola", "Trikona", "Drig", "Panchottari",
+                         "Dwadashottari", "Mandook", "Karaka")
+        }
 
-        return result
 
 
 # ================================================================
@@ -272,45 +247,91 @@ class DashaSandhiAnalyzer:
     """Analyzes dasha transition periods for critical life changes."""
 
     @staticmethod
-    def analyze(dasha_timeline: Dict[str, List],
+    def analyze(dasha_timeline: Dict[str, object],
                 birth: datetime, target: Optional[datetime] = None) -> DashaSandhiResult:
-        if target is None:
-            target = datetime.now()
+        """Inspect flat period lists and recursively nested Vimshottari trees."""
+        def as_utc(value: datetime) -> datetime:
+            if value.tzinfo is None or value.utcoffset() is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+
+        def parse_date(record: dict, exact_key: str, display_key: str) -> datetime:
+            raw = record.get(exact_key) or record.get(display_key)
+            if isinstance(raw, datetime):
+                return as_utc(raw)
+            if not isinstance(raw, str) or not raw:
+                raise ValueError(f"Missing {display_key} date")
+            try:
+                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            except ValueError:
+                parsed = datetime.strptime(raw, "%d-%b, %Y")
+            return as_utc(parsed)
+
+        target_utc = datetime.now(timezone.utc) if target is None else as_utc(target)
+        # Keep the birth argument validated and normalized even though sandhi
+        # detection is evaluated against the requested target instant.
+        _birth_utc = as_utc(birth)
+        sequences: list[tuple[str, list[dict]]] = []
+
+        def collect(node: object, label: str) -> None:
+            if isinstance(node, list):
+                direct = [
+                    item for item in node
+                    if isinstance(item, dict)
+                    and (item.get("start_exact") or item.get("start"))
+                    and (item.get("end_exact") or item.get("end"))
+                ]
+                if direct:
+                    sequences.append((label, direct))
+                for item in node:
+                    if isinstance(item, dict):
+                        for key, value in item.items():
+                            if isinstance(value, (dict, list)):
+                                collect(value, f"{label}.{key}")
+            elif isinstance(node, dict):
+                for key, value in node.items():
+                    if isinstance(value, (dict, list)):
+                        collect(value, f"{label}.{key}")
+
+        for system_name, periods in dasha_timeline.items():
+            collect(periods, system_name)
 
         sandhi_periods = []
         critical = []
-
-        for system_name, periods in dasha_timeline.items():
-            if not periods:
-                continue
-            for i in range(len(periods) - 1):
-                p = periods[i]
+        for system_name, periods in sequences:
+            # Each period has its own terminal sandhi; do not silently omit
+            # the last item of any sequence.
+            for period in periods:
                 try:
-                    start = datetime.strptime(p.get("start", ""), "%d-%b, %Y")
-                    end = datetime.strptime(p.get("end", ""), "%d-%b, %Y")
-                except (ValueError, KeyError):
+                    start_dt = parse_date(period, "start_exact", "start")
+                    end_dt = parse_date(period, "end_exact", "end")
+                except (TypeError, ValueError):
                     continue
-
-                # Sandhi: last 10% of current dasha
-                dur = (end - start).days / 365.2425
-                sandhi_start = end - timedelta(days=dur * 0.1 * 365.2425)
-
-                if sandhi_start <= target <= end:
+                duration_days = (end_dt - start_dt).total_seconds() / 86400.0
+                if duration_days <= 0.0:
+                    continue
+                duration_years = duration_days / 365.2425
+                sandhi_start = end_dt - timedelta(days=duration_days * 0.1)
+                if sandhi_start <= target_utc < end_dt:
+                    lord = period.get("lord", "Unknown")
                     sandhi_periods.append({
                         "system": system_name,
-                        "ending_lord": p.get("lord", "Unknown"),
+                        "ending_lord": lord,
                         "sandhi_start": sandhi_start.strftime("%d-%b, %Y"),
-                        "dasha_end": end.strftime("%d-%b, %Y"),
-                        "effect": "Transition phase — heightened sensitivity, major life changes"
+                        "dasha_end": end_dt.strftime("%d-%b, %Y"),
+                        "effect": "Transition phase — heightened sensitivity, major life changes",
                     })
-                    if dur > 5:
+                    if duration_years > 5.0:
                         critical.append({
                             "system": system_name,
-                            "period": f"{p.get('lord')} ending",
-                            "warning": "Long dasha ending — significant karmic shift expected"
+                            "period": f"{lord} ending",
+                            "warning": "Long dasha ending — significant karmic shift expected",
                         })
+        return DashaSandhiResult(
+            sandhi_periods=sandhi_periods,
+            critical_periods=critical,
+        )
 
-        return DashaSandhiResult(sandhi_periods=sandhi_periods, critical_periods=critical)
 
 
 if __name__ == "__main__":

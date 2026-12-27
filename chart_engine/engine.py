@@ -1,6 +1,7 @@
 # Ensures config initializes Lahiri sidereal mode strictly before any imports
-import chart_engine.core_config
+from chart_engine.core_config import EPHEMERIS_LOCK, swiss_ephemeris_session
 import swisseph as swe
+from chart_engine.angle_utils import normalize_deg
 from datetime import datetime, timezone
 import math
 import platform
@@ -39,12 +40,16 @@ class AstroEngine:
     def generate_chart(
         self,
         local_time: str,
-        tz: str,
+        tz: str | None,
         lat: float,
         lon: float,
         *,
         julian_day_override: float | None = None,
         reference_time_utc: datetime | None = None,
+        gender: str = "Male",
+        location_name: str = "",
+        seeker_name: str = "",
+        node_model: str = "mean",
     ) -> ChartState:
         # One reference instant anchors every time-dependent calculation in this chart.
         calculated_at_utc = datetime.now(timezone.utc)
@@ -54,28 +59,40 @@ class AstroEngine:
             raise ValueError("longitude must be finite and in [-180, 180]")
         if reference_time_utc is None:
             reference_time_utc = calculated_at_utc
-        elif reference_time_utc.tzinfo is None:
+        elif reference_time_utc.tzinfo is None or reference_time_utc.utcoffset() is None:
             raise ValueError("reference_time_utc must be timezone-aware")
         else:
             reference_time_utc = reference_time_utc.astimezone(timezone.utc)
+
+        timezone_name = None
+        if tz:
+            try:
+                pytz.timezone(tz)
+                timezone_name = tz
+            except pytz.UnknownTimeZoneError:
+                if julian_day_override is None:
+                    raise ValueError(f"Unknown IANA timezone: {tz}")
+        elif julian_day_override is None:
+            raise ValueError("An IANA timezone is required when no Julian-day override is supplied")
+        stored_timezone = timezone_name or "UTC"
 
         # 1. Time Layer
         # Research exports may provide an authoritative UT Julian day but no
         # IANA timezone for historical local civil time. In that case accept
         # the supplied canonical instant while retaining the source timestamp
         # in BirthContext for provenance.
-        jd_ut = float(julian_day_override) if julian_day_override is not None else TimeConverter.local_to_jd(local_time, tz)
+        jd_ut = float(julian_day_override) if julian_day_override is not None else TimeConverter.local_to_jd(local_time, timezone_name)
         if not math.isfinite(jd_ut):
             raise ValueError("Julian Day must be finite")
 
         # 2. Astronomy Layer (Immutable mathematical cache)
-        raw_states = AstronomyCore.calculate_raw_state(jd_ut)
+        raw_states = AstronomyCore.calculate_raw_state(jd_ut, node_mode=node_model)
 
         # 3. Coordinate Layer
         astrological_positions = CoordinateTransformer.transform_to_astrological(raw_states)
 
         # 4. Derivation Layer (Houses & Vargas)
-        ascendant_sign, ascendant_lon = AstrologicalDerivation.calculate_houses(jd_ut, lat, lon, astrological_positions, ZODIAC_ORDER)
+        ascendant_sign, ascendant_lon, astrological_positions = AstrologicalDerivation.calculate_houses(jd_ut, lat, lon, astrological_positions, ZODIAC_ORDER)
 
         # Group Divisional Charts structurally by Varga name rather than Planet to ensure correct UI parsing
         vargas = {}
@@ -104,7 +121,7 @@ class AstroEngine:
             jd_ut,
             raw_states[PlanetName.SUN].longitude_ecliptic,
             raw_states[PlanetName.MOON].longitude_ecliptic,
-            lat, lon
+            lat, lon, tz=timezone_name
         )
 
         # Phase 5: Chronological Dasha Calculation
@@ -115,11 +132,21 @@ class AstroEngine:
         # timeline to that same absolute instant (UTC), including when the caller
         # supplied an authoritative Julian Day override.
         b_dt = TimeConverter.julian_day_to_utc_datetime(jd_ut)
-        birth_local_dt = TimeConverter.julian_day_to_local_datetime(jd_ut, tz)
-        reference_local_dt = TimeConverter.utc_to_local_datetime(reference_time_utc, tz)
+        birth_local_dt = (
+            TimeConverter.julian_day_to_local_datetime(jd_ut, timezone_name)
+            if timezone_name else b_dt
+        )
+        reference_local_dt = (
+            TimeConverter.utc_to_local_datetime(reference_time_utc, timezone_name)
+            if timezone_name else reference_time_utc
+        )
         vimshottari_timeline = VimshottariDasha.calculate_full_tree(raw_states[PlanetName.MOON].longitude_ecliptic, b_dt)
         yogini_timeline = YoginiDasha.calculate_dashas(raw_states[PlanetName.MOON].longitude_ecliptic, b_dt)
-        ashtottari_timeline = AshtottariDasha.calculate_dashas(raw_states[PlanetName.MOON].longitude_ecliptic, b_dt)
+        ashtottari_timeline = AshtottariDasha.calculate_dashas(
+            raw_states[PlanetName.MOON].longitude_ecliptic, b_dt,
+            sun_longitude=raw_states[PlanetName.SUN].longitude_ecliptic,
+            is_day_birth=panchang.get("is_day_birth"),
+        )
 
         dasha_timeline = {
             "Vimshottari": vimshottari_timeline,
@@ -138,11 +165,10 @@ class AstroEngine:
         planet_signs = {}
         for name, pos in astrological_positions.items():
             sign_str = pos.sign.value if hasattr(pos.sign, "value") else str(pos.sign)
-            from chart_engine.models import ZodiacSign as ZS
             try:
-                sign_idx = list(ZS).index(ZS(sign_str))
-            except (ValueError, IndexError):
-                sign_idx = 0
+                sign_idx = ZODIAC_ORDER.index(ZodiacSign(sign_str))
+            except ValueError as exc:
+                raise ValueError(f"Unknown zodiac sign for {name.value}: {sign_str}") from exc
             planet_signs[name.value] = sign_idx
 
         asc_sign_idx = list(ZodiacSign).index(ZodiacSign(ascendant_sign.value)) if hasattr(ascendant_sign, "value") else 0
@@ -150,7 +176,7 @@ class AstroEngine:
 
         # Jaimini Chara Dasha
         try:
-            chara_timeline = JaiminiCharaDasha.calculate_chara_dasha(b_dt, planet_signs, asc_sign_idx)
+            chara_timeline = JaiminiCharaDasha.calculate_chara_dasha(b_dt, planet_signs, (asc_sign_idx + 8) % 12)
             dasha_timeline["Jaimini_Chara"] = [p.to_dict() for p in chara_timeline]
             optional_dasha_status["jaimini_dasha"] = "calculated; experimental; sequence/reference validation pending"
         except Exception as exc:
@@ -171,13 +197,14 @@ class AstroEngine:
             additional = AdditionalDashaSystems.calculate_all(b_dt, moon_lon, asc_sign_idx, planet_signs)
             for sys_name, periods in additional.items():
                 dasha_timeline[sys_name] = [p.to_dict() for p in periods]
-            optional_dasha_status["additional_dashas"] = "calculated; experimental; external validation pending"
+            optional_dasha_status["additional_dashas"] = "experimental_placeholder; no unverified timelines emitted"
+            optional_dasha_status.update(AdditionalDashaSystems.component_status())
         except Exception as exc:
             optional_dasha_status["additional_dashas"] = f"calculation_failed:{type(exc).__name__}"
 
         # Dasha Sandhi Analysis
         try:
-            sandhi_result = DashaSandhiAnalyzer.analyze(dasha_timeline, b_dt, reference_time_utc.replace(tzinfo=None))
+            sandhi_result = DashaSandhiAnalyzer.analyze(dasha_timeline, b_dt, reference_time_utc)
             dasha_timeline["dasha_sandhi"] = sandhi_result.to_dict()
             optional_dasha_status["dasha_sandhi"] = "calculated"
         except Exception as exc:
@@ -186,7 +213,7 @@ class AstroEngine:
 
         # Phase 6: Transit Overlays
         from chart_engine.transits import TransitEngine
-        transit_snapshot = TransitEngine.get_current_transit_snapshot(reference_time_utc)
+        transit_snapshot = TransitEngine.get_current_transit_snapshot(reference_time_utc, node_mode=node_model)
         current_transits = transit_snapshot["signs"]
         transit_longitudes = transit_snapshot["longitudes"]
         natal_ascendant_index = ZODIAC_ORDER.index(ascendant_sign)
@@ -194,23 +221,29 @@ class AstroEngine:
             planet: (ZODIAC_ORDER.index(ZodiacSign(sign)) - natal_ascendant_index) % 12 + 1
             for planet, sign in current_transits.items()
         }
+        query_panchang = AstrologicalDerivation.calculate_panchang(
+            transit_snapshot["julian_day_ut"],
+            transit_longitudes["Sun"],
+            transit_longitudes["Moon"],
+            lat, lon, tz=timezone_name,
+        )
 
-        # Phase 7: Uncertainty Quantification (Monte Carlo +/- 5 mins)
-        # We test if the D1 or D9 Ascendant changes with a 5 minute drift
+        # Phase 7: Uncertainty Quantification (Monte Carlo +/- 5 mins).
+        # Keep the process-global sidereal mode protected during each batch.
         jd_minus_5 = jd_ut - (5.0 / 1440.0)
         jd_plus_5 = jd_ut + (5.0 / 1440.0)
-
-        swe.set_sid_mode(swe.SIDM_LAHIRI)
-        aya_minus = swe.get_ayanamsa_ut(jd_minus_5)
-        ascmc_minus = swe.houses(jd_minus_5, lat, lon, b'P')[1]
-        asc_lon_minus = (ascmc_minus[0] - aya_minus) % 360.0
-        asc_sign_minus = ZODIAC_ORDER[int(asc_lon_minus // 30)]
+        with swiss_ephemeris_session(swe.SIDM_LAHIRI):
+            _cusps_minus, ascmc_minus = swe.houses_ex(
+                jd_minus_5, lat, lon, b'W', swe.FLG_SIDEREAL
+            )
+            _cusps_plus, ascmc_plus = swe.houses_ex(
+                jd_plus_5, lat, lon, b'W', swe.FLG_SIDEREAL
+            )
+        asc_lon_minus = normalize_deg(ascmc_minus[0])
+        asc_sign_minus = ZODIAC_ORDER[int(asc_lon_minus // 30.0)]
         d9_minus = AstrologicalDerivation.calculate_vargas(asc_lon_minus, ZODIAC_ORDER).get("D9_Navamsha", "")
-
-        aya_plus = swe.get_ayanamsa_ut(jd_plus_5)
-        ascmc_plus = swe.houses(jd_plus_5, lat, lon, b'P')[1]
-        asc_lon_plus = (ascmc_plus[0] - aya_plus) % 360.0
-        asc_sign_plus = ZODIAC_ORDER[int(asc_lon_plus // 30)]
+        asc_lon_plus = normalize_deg(ascmc_plus[0])
+        asc_sign_plus = ZODIAC_ORDER[int(asc_lon_plus // 30.0)]
         d9_plus = AstrologicalDerivation.calculate_vargas(asc_lon_plus, ZODIAC_ORDER).get("D9_Navamsha", "")
 
         d1_stable = (asc_sign_minus == ascendant_sign) and (asc_sign_plus == ascendant_sign)
@@ -225,12 +258,29 @@ class AstroEngine:
         planet_lons = {name.value: pos.longitude_ecliptic for name, pos in raw_states.items()}
         planet_speeds = {name.value: state.speed for name, state in raw_states.items()}
         retro_status = {name.value: pos.is_retrograde for name, pos in astrological_positions.items()}
+        birth_time_hours = birth_local_dt.hour + birth_local_dt.minute / 60.0 + birth_local_dt.second / 3600.0
+        sunrise_jd_ut = panchang.get("sunrise_jd_ut")
+        sunset_jd_ut = panchang.get("sunset_jd_ut")
+        if sunrise_jd_ut is not None:
+            sunrise_local_dt = (
+                TimeConverter.julian_day_to_local_datetime(sunrise_jd_ut, timezone_name)
+                if timezone_name else TimeConverter.julian_day_to_utc_datetime(sunrise_jd_ut)
+            )
+            sunrise_hours = sunrise_local_dt.hour + sunrise_local_dt.minute / 60.0 + sunrise_local_dt.second / 3600.0
+        else:
+            sunrise_hours = 6.0
+        is_day_birth = bool(panchang.get("is_day_birth"))
         shadbala_results = ShadbalaEngine.calculate_all(
             planet_longitudes=planet_lons,
             ascendant_lon=ascendant_lon,
             vargas=vargas,
             planet_speeds=planet_speeds,
-            retrograde_status=retro_status
+            retrograde_status=retro_status,
+            birth_time_hours=birth_time_hours,
+            sunrise_hours=sunrise_hours,
+            is_day_birth=is_day_birth,
+            year=birth_local_dt.year,
+            tithi_index=panchang.get("tithi_index", 0),
         )
         shadbala_summary = ShadbalaEngine.get_strength_summary(shadbala_results)
         shadbala_data = {k: v.to_dict() for k, v in shadbala_results.items()}
@@ -240,12 +290,12 @@ class AstroEngine:
         # Ashtakavarga's fixed lordship pairs are zodiac-sign coordinates, not
         # natal houses. Keep the traditional 1..12 indexing (Aries..Pisces).
         planet_signs_for_av = {
-            name.value: int(pos.longitude_ecliptic // 30.0) + 1
+            name.value: int(normalize_deg(pos.longitude_ecliptic) // 30.0) + 1
             for name, pos in astrological_positions.items()
         }
         ashtakavarga_result = AshtakavargaEngine.calculate(
             planet_positions={k: {"sign": v} for k, v in planet_signs_for_av.items()},
-            ascendant_house=int(ascendant_lon // 30.0) + 1
+            ascendant_house=int(normalize_deg(ascendant_lon) // 30.0) + 1
         )
 
         # Phase 10: Graha Drishti (Planetary Aspects) — NEW
@@ -277,14 +327,77 @@ class AstroEngine:
             planet_lons, planet_houses_for_av, asc_sign_idx, house_lords_for_jaimini
         )
 
-        # Phase 13: KP System (Sub-Lords, Cuspal Sub-Lords, Ruling Planets, Significators) — NEW
+        # Phase 13: KP System. Planet positions and Placidus cusps must
+        # use the KP sidereal mode, not the chart's Lahiri positions.
         from chart_engine.kp_system import KPSystem
-        kp_result = KPSystem.calculate_all(
-            planet_lons, planet_houses_for_av, ascendant_lon,
-            query_datetime=reference_local_dt,
-            day_of_week=reference_local_dt.weekday(),
-            year=reference_local_dt.year,
-        )
+        kp_ayanamsa = None
+        kp_cusp_longitudes = None
+        kp_result = None
+        kp_component_status = "unavailable"
+        kp_planet_lons = dict(planet_lons)
+        kp_ascendant_lon = ascendant_lon
+        kp_planet_houses = dict(planet_houses_for_av)
+        kp_house_lords = {}
+        with swiss_ephemeris_session(swe.SIDM_LAHIRI):
+            lahiri_ayanamsa = float(swe.get_ayanamsa_ut(jd_ut))
+        try:
+            with swiss_ephemeris_session(swe.SIDM_KRISHNAMURTI):
+                kp_ayanamsa = float(swe.get_ayanamsa_ut(jd_ut))
+            with swiss_ephemeris_session(swe.SIDM_KRISHNAMURTI):
+                kp_cusps, kp_ascmc = swe.houses_ex(
+                    jd_ut, lat, lon, b'P', swe.FLG_SIDEREAL
+                )
+            kp_cusp_longitudes = {
+                house: normalize_deg(float(value))
+                for house, value in enumerate(kp_cusps, start=1)
+            }
+            kp_ascendant_lon = normalize_deg(kp_ascmc[0])
+            kp_planet_lons = {
+                name: normalize_deg(longitude + lahiri_ayanamsa - kp_ayanamsa)
+                for name, longitude in planet_lons.items()
+            }
+            kp_asc_sign_idx = int(kp_ascendant_lon // 30.0)
+            kp_planet_houses = {
+                name: ((int(longitude // 30.0) - kp_asc_sign_idx) % 12) + 1
+                for name, longitude in kp_planet_lons.items()
+            }
+            sign_lords_map = {
+                "Aries": "Mars", "Taurus": "Venus", "Gemini": "Mercury",
+                "Cancer": "Moon", "Leo": "Sun", "Virgo": "Mercury",
+                "Libra": "Venus", "Scorpio": "Mars", "Sagittarius": "Jupiter",
+                "Capricorn": "Saturn", "Aquarius": "Saturn", "Pisces": "Jupiter",
+            }
+            kp_house_lords = {
+                house: sign_lords_map[ZODIAC_ORDER[int(cusp // 30.0)].value]
+                for house, cusp in kp_cusp_longitudes.items()
+            }
+            kp_result = KPSystem.calculate_all(
+                kp_planet_lons, kp_planet_houses, kp_ascendant_lon,
+                cusp_longitudes=kp_cusp_longitudes,
+                query_datetime=reference_local_dt,
+                day_of_week=query_panchang["vaar_index"],
+                year=birth_local_dt.year,
+                jd_ut=jd_ut,
+                kp_ayanamsa=kp_ayanamsa,
+                house_lords=kp_house_lords,
+            )
+            kp_component_status = "calculated; KP sidereal positions and Placidus cusps; reference-chart verification pending"
+        except Exception as exc:
+            # Do not quietly replace missing Placidus cusps with equal houses.
+            kp_component_status = f"placidus_or_sidereal_unavailable:{type(exc).__name__}"
+            try:
+                kp_result = KPSystem.calculate_all(
+                    kp_planet_lons, kp_planet_houses, kp_ascendant_lon,
+                    cusp_longitudes=None,
+                    query_datetime=reference_local_dt,
+                    day_of_week=query_panchang["vaar_index"],
+                    year=birth_local_dt.year,
+                    jd_ut=jd_ut,
+                    kp_ayanamsa=kp_ayanamsa,
+                )
+            except Exception as kp_exc:
+                kp_component_status += f"; calculation_failed:{type(kp_exc).__name__}"
+                kp_result = None
 
         # Phase 14: Vargottama Detection (D1 sign = D9 sign) — NEW
         vargottama_result = AstrologicalDerivation.detect_vargottama(vargas)
@@ -293,11 +406,10 @@ class AstroEngine:
         from chart_engine.special_features import SpecialFeaturesEngine
         moon_lon = raw_states[PlanetName.MOON].longitude_ecliptic
         sun_lon = raw_states[PlanetName.SUN].longitude_ecliptic
-        saturn_transit_sign_idx = current_transits.get("Saturn", "Aries")
-        try:
-            saturn_sign_idx = ZODIAC_ORDER.index(ZodiacSign(saturn_transit_sign_idx))
-        except (ValueError, IndexError):
-            saturn_sign_idx = 0
+        saturn_transit_sign_idx = current_transits.get("Saturn")
+        if saturn_transit_sign_idx is None:
+            raise RuntimeError("Saturn transit longitude/sign missing from transit snapshot")
+        saturn_sign_idx = ZODIAC_ORDER.index(ZodiacSign(saturn_transit_sign_idx))
         nakshatra_indices = {name.value: pos.nakshatra_index for name, pos in astrological_positions.items()}
         tithi_index = panchang.get("tithi_index", 0)
         special_features_result = SpecialFeaturesEngine.calculate_all(
@@ -311,7 +423,23 @@ class AstroEngine:
         predictive_tech_result = PredictiveTechEngine.calculate_all(
             planet_lons, planet_houses_for_av, birth_local_dt, ascendant_lon,
             tithi_index=tithi_index, nak_index=nakshatra_indices.get("Moon", 0),
-            vaar_index=birth_local_dt.weekday(), current_year=reference_local_dt.year,
+            vaar_index=panchang["vaar_index"], current_year=reference_local_dt.year,
+        )
+
+        # Yoga detection (including the day/night and gender branch of
+        # Mahabhagya) now consumes the same canonical chart context.
+        from chart_engine.yoga_detector import YogaDetector
+        yoga_result = YogaDetector.detect_all(
+            planet_houses_for_av,
+            planet_signs=planet_signs,
+            house_lords=house_lords_for_jaimini,
+            aspects=aspect_result.aspect_matrix,
+            combust_planets={
+                name for name, combust in combustion_result.combustion_status.items()
+                if combust
+            },
+            gender=gender,
+            is_day_birth=panchang.get("is_day_birth"),
         )
 
         # Phase 17: Navatara Chakra (Nine-Star Compatibility Wheel) — NEW
@@ -328,15 +456,19 @@ class AstroEngine:
         return ChartState(
             birth=BirthContext(
                 local_time=local_time,
-                timezone=tz,
+                timezone=stored_timezone,
                 latitude=lat,
                 longitude=lon,
+                location_name=location_name,
+                gender=gender,
+                seeker_name=seeker_name,
             ),
             metadata=ChartMetadata(
                 calculated_at_utc=calculated_at_utc,
                 reference_time_utc=reference_time_utc,
                 julian_day=jd_ut,
                 sidereal_mode="Lahiri",
+                node_model="True Node" if node_model == "true" else "Mean Node",
                 ephemeris_source=_ephemeris_source(raw_states, swe),
                 ephemeris_version=str(swe.version),
                 timezone_data_version=pytz.__version__,
@@ -352,15 +484,21 @@ class AstroEngine:
                     **optional_dasha_status,
                     "ashtakavarga_bhinna_sarva": "experimental; sign_indexed; 337_checksum_only; cell_tables_unreconciled; excluded_from_reliability_and_ML",
                     "ashtakavarga_shodhana": "experimental; zero_and_planet_occupancy_rules_missing; excluded_from_reliability_and_ML",
-                    "shadbala": "approximate; several components use defaults/simplifications",
-                    "kp_system": "approximate; KP ayanamsa/cusps not reference-verified",
-                    "graha_drishti_strength": "heuristic interpolation; school-specific",
+                    "shadbala": "partial; paksha and directional drik corrected; solar-declination/temporal lord components pending",
+                    "kp_system": kp_component_status,
+                    "graha_drishti_strength": "BPHS discrete house-aspect strengths; dynamic benefic classification and external validation pending",
                     "combustion_and_planetary_war": "threshold_and_latitude_wiring_tested; combustion thresholds school-specific; severity_penalty heuristic",
                     "special_predictive_features": "heuristic; not outcome-validated",
                     "transits": "historically_replayable; sidereal_longitudes_and_natal_whole_sign_houses_exposed; ingress_timing_available; astrological_effect_rules_not_validated",
+                    "yoga_detector": "calculated; Mahabhagya day/night branch wired; rule-by-rule external verification pending",
                     "uncertainty_score": "5-minute ascendant sensitivity only; not a probability",
                 },
-                ayanamsa=swe.get_ayanamsa_ut(jd_ut),
+                ayanamsa=lahiri_ayanamsa,
+                kp_ayanamsa=kp_ayanamsa,
+                sunrise_jd_ut=sunrise_jd_ut,
+                sunset_jd_ut=sunset_jd_ut,
+                is_day_birth=panchang.get("is_day_birth"),
+                drik_bala_from_aspects=drik_bala_from_aspects,
                 house_system="Whole Sign",
                 ascendant=ascendant_sign,
                 ascendant_longitude=ascendant_lon,
@@ -385,11 +523,12 @@ class AstroEngine:
             graha_drishti=aspect_result.to_dict(),
             combustion=combustion_result.to_dict(),
             jaimini_system=jaimini_result.to_dict(),
-            kp_system=kp_result.to_dict(),
+            kp_system=kp_result.to_dict() if kp_result is not None else {"status": kp_component_status},
             vargottama=vargottama_result,
             special_features=special_features_result.to_dict(),
             predictive_tech=predictive_tech_result.to_dict(),
             navatara_chakra=navatara_result,
+            yogas=yoga_result.to_dict(),
         )
 
 if __name__ == "__main__":

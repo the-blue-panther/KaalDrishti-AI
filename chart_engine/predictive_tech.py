@@ -28,6 +28,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 import math
+import swisseph as swe
+from chart_engine.core_config import swiss_ephemeris_session
+from chart_engine.angle_utils import normalize_deg, partition_index
 
 
 class ZodiacSign(str, Enum):
@@ -52,26 +55,32 @@ ZODIAC_ORDER = list(ZodiacSign)
 # Fire signs: 7th and 9th navamsha, Earth signs: 1st and 5th,
 # Air signs: 1st and 7th, Water signs: 5th and 9th
 PUSKAR_NAVAMSHA = {
-    0: [7, 9], 1: [1, 5], 2: [1, 7], 3: [5, 9],
-    4: [7, 9], 5: [1, 5], 6: [1, 7], 7: [5, 9],
-    8: [7, 9], 9: [1, 5], 10: [1, 7], 11: [5, 9]
+    0: [7, 9], 1: [3, 5], 2: [6, 8], 3: [1, 3],
+    4: [7, 9], 5: [3, 5], 6: [6, 8], 7: [1, 3],
+    8: [7, 9], 9: [3, 5], 10: [6, 8], 11: [1, 3],
 }
 
 # ============================================================
 # MULTIPLE AYANAMSA SUPPORT
 # ============================================================
-AYANAMSAS = {
-    "Lahiri": 0.0,        # Default, most common
-    "Raman": -0.373,      # B.V. Raman (offset from Lahiri)
-    "KP": 0.111,          # Krishnamurti (offset from Lahiri)
-    "Yukteshwar": -0.5,   # Sri Yukteshwar
-    "Fagan_Bradley": 0.5, # Fagan-Bradley (Western sidereal)
+AYANAMSA_MODES = {
+    "Lahiri": swe.SIDM_LAHIRI,
+    "Raman": swe.SIDM_RAMAN,
+    "KP": swe.SIDM_KRISHNAMURTI,
+    "Yukteshwar": swe.SIDM_YUKTESHWAR,
+    "Fagan_Bradley": swe.SIDM_FAGAN_BRADLEY,
 }
 
-def get_ayanamsa(name: str = "Lahiri", year: int = 2026) -> float:
-    base = 24.0  # Lahiri ayanamsa 2026
-    offset = AYANAMSAS.get(name, 0.0)
-    return base + offset + (year - 2026) * 0.0137
+
+def get_ayanamsa(name: str = "Lahiri", year: int = 2026,
+                  jd_ut: float | None = None) -> float:
+    """Calculate a date-specific ayanamsa directly with PySwissEph."""
+    if name not in AYANAMSA_MODES:
+        raise ValueError(f"Unsupported ayanamsa: {name}")
+    with swiss_ephemeris_session(AYANAMSA_MODES[name]):
+        if jd_ut is None:
+            _jd_et, jd_ut = swe.utc_to_jd(year, 1, 1, 0, 0, 0.0, swe.GREG_CAL)
+        return float(swe.get_ayanamsa_ut(float(jd_ut)))
 
 # ============================================================
 # MULTIPLE HOUSE SYSTEMS
@@ -192,7 +201,7 @@ class PredictiveTechEngine:
             factors.append("Purna Tithi — auspicious for ceremonies")
 
         # Nakshatra check
-        fixed_naks = {0,1,2,3,12,13,14,15,20,21}  # Ashwini through Rohini, Hasta through Swati, Purva Ashadha through Shravana
+        fixed_naks = {3, 11, 20, 25}  # Rohini, Uttara Phalguni, Uttara Ashadha, Uttara Bhadrapada
         if nak_index in fixed_naks:
             quality_score += 0.5
             factors.append(f"Fixed/Sthira Nakshatra — good for long-term activities")
@@ -241,22 +250,8 @@ class PredictiveTechEngine:
     # ================================================================
     @staticmethod
     def calculate_bhavat_bhavam() -> Dict[int, int]:
-        """Calculate Bhavat Bhavam — house-to-house derivations."""
-        # Key derivations: 7th from a house is the house itself (e.g., 7th from 7th = 1st)
-        derivations = {}
-        derivations[1] = 7  # 7th from 7th = 1st (Self from partner perspective)
-        derivations[2] = 8  # 8th from 8th = 2nd (Wealth from obstacles perspective)
-        derivations[3] = 9  # 9th from 9th = 3rd (Siblings from fortune perspective)
-        derivations[4] = 10
-        derivations[5] = 11
-        derivations[6] = 12
-        derivations[7] = 1
-        derivations[8] = 2
-        derivations[9] = 3
-        derivations[10] = 4
-        derivations[11] = 5
-        derivations[12] = 6
-        return derivations
+        """Return the derived house (Nth from the Nth) for houses 1..12."""
+        return {house: ((2 * house - 2) % 12) + 1 for house in range(1, 13)}
 
     # ================================================================
     # 5. PUSKAR NAVAMSHA DETECTION
@@ -266,8 +261,9 @@ class PredictiveTechEngine:
         """Detect if planets are in Puskar Navamsha (auspicious positions)."""
         result = {}
         for p_name, p_lon in planet_longitudes.items():
-            sign_idx = int(p_lon // 30)
-            navamsha_part = int((p_lon % 30) // (30.0 / 9.0)) + 1
+            lon = normalize_deg(p_lon)
+            sign_idx = partition_index(lon, 360.0, 12, wrap=True)
+            navamsha_part = partition_index(lon % 30.0, 30.0, 9) + 1
             result[p_name] = navamsha_part in PUSKAR_NAVAMSHA.get(sign_idx, [])
         return result
 
@@ -314,17 +310,22 @@ class PredictiveTechEngine:
         puskar = cls.detect_puskar_navamsha(planet_longitudes)
 
         # 6. Remedies (for planets in dusthana houses)
-        weak = [p for p, h in planet_houses.items() if h in {6, 8, 12} and p in PLANET_GEMSTONES]
-        remedies = cls.suggest_remedies(weak, planet_houses)
+        # Dusthana placement alone cannot justify a gemstone recommendation.
+        remedies = {
+            p: {"status": "manual_jyotish_review_required",
+                "reason": "House placement alone is insufficient for gemstone advice"}
+            for p, house in planet_houses.items()
+            if house in {6, 8, 12} and p in PLANET_GEMSTONES
+        }
 
         # 7. Ayanamsa options
-        ayanamsa_opts = {name: get_ayanamsa(name, current_year) for name in AYANAMSAS}
+        ayanamsa_opts = {name: get_ayanamsa(name, current_year) for name in AYANAMSA_MODES}
 
         # 8. House system options
         house_opts = {k: k for k in HOUSE_SYSTEMS}
 
         return PredictiveResult(
-            varshaphala=varshaphala, muhurta_quality=muhurta,
+            varshaphala={**varshaphala, "status": "muntha_estimate_only; solar_return_chart_not_calculated"} if varshaphala else {}, muhurta_quality=muhurta,
             medical_indicators=medical, bhavat_bhavam=bhavat,
             puskar_navamsha=puskar, remedies=remedies,
             ayanamsa_options=ayanamsa_opts, house_system_options=house_opts,

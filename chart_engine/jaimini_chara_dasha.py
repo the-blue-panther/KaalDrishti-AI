@@ -19,7 +19,7 @@ Reference: Jaimini Upadesha Sutras, Pada 1
 
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 
 
@@ -75,13 +75,17 @@ class CharaDashaPeriod:
     start_date: str
     end_date: str
     direction: str
+    start_exact: str = ""
+    end_exact: str = ""
 
     def to_dict(self) -> dict:
         return {
             "sign": self.sign, "lord": self.lord,
             "duration_years": self.duration_years,
             "start": self.start_date, "end": self.end_date,
-            "direction": self.direction
+            "direction": self.direction,
+            "start_exact": self.start_exact,
+            "end_exact": self.end_exact,
         }
 
 
@@ -89,22 +93,31 @@ class JaiminiCharaDasha:
 
     @staticmethod
     def calculate_duration(sign: ZodiacSign, lord_planet: str,
-                           planet_signs: Dict[str, int]) -> float:
-        """Calculate sign duration based on distance to its lord."""
+                           planet_signs: Dict[str, int], direction: str = "Forward",
+                           variant: str = "SanjayRath") -> float:
+        """Calculate duration in the documented Sanjay Rath or K.N. Rao variant."""
         sign_idx = ZODIAC_ORDER.index(sign)
         if lord_planet in planet_signs:
             lord_sign_idx = planet_signs[lord_planet]
         else:
             return 12.0
 
-        diff = (lord_sign_idx - sign_idx) % 12
+        if not 0 <= lord_sign_idx < 12:
+            raise ValueError(f"Invalid sign index for {lord_planet}: {lord_sign_idx}")
+        diff = ((lord_sign_idx - sign_idx) if direction == "Forward"
+                else (sign_idx - lord_sign_idx)) % 12
         duration = float(diff) if diff > 0 else 12.0
 
         lord_sign = ZODIAC_ORDER[lord_sign_idx]
-        if EXALTATION.get(lord_planet) == lord_sign:
-            duration = max(1.0, duration - 1)
-        if DEBILITATION.get(lord_planet) == lord_sign:
-            duration += 1
+        if variant == "SanjayRath":
+            if EXALTATION.get(lord_planet) == lord_sign:
+                duration += 1.0
+            if DEBILITATION.get(lord_planet) == lord_sign:
+                duration = max(1.0, duration - 1.0)
+        elif variant == "KN_Rao":
+            duration = max(1.0, duration - 1.0)
+        else:
+            raise ValueError("variant must be 'SanjayRath' or 'KN_Rao'")
 
         return duration
 
@@ -112,48 +125,49 @@ class JaiminiCharaDasha:
     def calculate_chara_dasha(cls, birth_datetime: datetime,
                               planet_signs: Dict[str, int],
                               start_sign: Optional[int] = None) -> List[CharaDashaPeriod]:
-        """Calculate complete Chara Dasha timeline."""
+        """Build a sequential 12-sign cycle from the selected start sign.
+
+        The engine chooses the 9th sign from Lagna as the start sign. Its
+        parity fixes Savya (forward) or Apasavya (reverse) progression.
+        """
         if start_sign is None:
-            start_sign = 0  # Default: Aries (0)
-
-        DAYS_IN_YEAR = 365.2425
-        current_date = birth_datetime
+            start_sign = 0
+        if not 0 <= start_sign < 12:
+            raise ValueError("start_sign must be in 0..11")
+        current = (birth_datetime.replace(tzinfo=timezone.utc)
+                   if birth_datetime.tzinfo is None or birth_datetime.utcoffset() is None
+                   else birth_datetime.astimezone(timezone.utc))
+        step = 1 if ZODIAC_ORDER[start_sign] in ODD_SIGNS else -1
+        direction = "Forward" if step == 1 else "Reverse"
         periods = []
-
-        # Determine direction for each sign
-        signs_direction = []
         for i in range(12):
-            sign_idx = (start_sign + i) % 12
+            sign_idx = (start_sign + step * i) % 12
             sign = ZODIAC_ORDER[sign_idx]
-            direction = "Forward" if sign in ODD_SIGNS else "Reverse"
-            signs_direction.append((sign_idx, sign, direction))
-
-        # Order: forward signs first, then reverse (following Savamya)
-        ordered = sorted(signs_direction, key=lambda x: (0 if x[2] == "Forward" else 1, x[0]))
-
-        for sign_idx, sign, direction in ordered:
-            lord = SIGN_LORDS.get(sign, "Unknown")
-            duration = cls.calculate_duration(sign, lord, planet_signs)
-            end_date = current_date + timedelta(days=duration * DAYS_IN_YEAR)
-
+            lord = SIGN_LORDS[sign]
+            duration = cls.calculate_duration(sign, lord, planet_signs, direction)
+            end_date = current + timedelta(days=duration * 365.2425)
             periods.append(CharaDashaPeriod(
                 sign=sign.value, lord=lord, duration_years=duration,
-                start_date=current_date.strftime("%d-%b, %Y"),
+                start_date=current.strftime("%d-%b, %Y"),
                 end_date=end_date.strftime("%d-%b, %Y"),
-                direction=direction
+                direction=direction,
+                start_exact=current.isoformat(),
+                end_exact=end_date.isoformat(),
             ))
-            current_date = end_date
-
+            current = end_date
         return periods
 
     @classmethod
     def get_current_period(cls, periods: List[CharaDashaPeriod],
                            target_date: datetime) -> Optional[CharaDashaPeriod]:
         """Find the active Chara Dasha period."""
+        target = (target_date.replace(tzinfo=timezone.utc)
+                  if target_date.tzinfo is None or target_date.utcoffset() is None
+                  else target_date.astimezone(timezone.utc))
         for p in periods:
-            start = datetime.strptime(p.start_date, "%d-%b, %Y")
-            end = datetime.strptime(p.end_date, "%d-%b, %Y")
-            if start <= target_date <= end:
+            start = datetime.fromisoformat(p.start_exact) if p.start_exact else datetime.strptime(p.start_date, "%d-%b, %Y").replace(tzinfo=timezone.utc)
+            end = datetime.fromisoformat(p.end_exact) if p.end_exact else datetime.strptime(p.end_date, "%d-%b, %Y").replace(tzinfo=timezone.utc)
+            if start <= target < end:
                 return p
         return None
 

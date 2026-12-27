@@ -45,6 +45,7 @@ class BirthContext(BaseModel):
     longitude: float = Field(ge=-180.0, le=180.0)
     location_name: str = ""
     gender: str = "Male"
+    seeker_name: str = ""
 
 
 class ChartMetadata(BaseModel):
@@ -55,7 +56,7 @@ class ChartMetadata(BaseModel):
     schema_version: str = CHART_STATE_SCHEMA_VERSION
     calculated_at_utc: datetime
     reference_time_utc: datetime
-    julian_day: float
+    julian_day: float = Field(allow_inf_nan=False)
     sidereal_mode: str
     node_model: str = "Mean Node"
     ephemeris_source: str = "unknown"
@@ -64,10 +65,15 @@ class ChartMetadata(BaseModel):
     python_version: str = "unknown"
     dasha_year_days: float = 365.2425
     component_status: dict[str, str] = Field(default_factory=dict)
-    ayanamsa: float
+    ayanamsa: float = Field(allow_inf_nan=False)
+    kp_ayanamsa: float | None = Field(default=None, allow_inf_nan=False)
+    sunrise_jd_ut: float | None = Field(default=None, allow_inf_nan=False)
+    sunset_jd_ut: float | None = Field(default=None, allow_inf_nan=False)
+    is_day_birth: bool | None = None
+    drik_bala_from_aspects: dict[str, float] = Field(default_factory=dict)
     house_system: str
     ascendant: ZodiacSign
-    ascendant_longitude: float
+    ascendant_longitude: float = Field(ge=0.0, lt=360.0, allow_inf_nan=False)
     uncertainty_score: float = Field(ge=0.0, le=1.0)
     d1_stable_5min: bool
     d9_stable_5min: bool
@@ -107,6 +113,7 @@ class ChartState(BaseModel):
     special_features: dict[str, Any]
     predictive_tech: dict[str, Any]
     navatara_chakra: dict[str, Any]
+    yogas: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def enforce_deep_immutability(self) -> "ChartState":
@@ -123,7 +130,7 @@ class ChartState(BaseModel):
         birth = payload.pop("birth")
         payload["metadata"].update(
             {
-                "seeker_name": "",
+                "seeker_name": birth["seeker_name"],
                 "local_time": birth["local_time"],
                 "timezone": birth["timezone"],
                 "location": birth["location_name"],

@@ -1,5 +1,9 @@
 from chart_engine.models import AstrologicalPosition, ZodiacSign, PlanetName
 from chart_engine.coordinate_transformer import ZODIAC_ORDER
+from chart_engine.constants import NAKSHATRA_NAMES, VAAR_NAMES
+from chart_engine.angle_utils import normalize_deg, partition_index
+from chart_engine.core_config import EPHEMERIS_LOCK
+from chart_engine.time_converter import TimeConverter
 import swisseph as swe
 import math
 
@@ -9,16 +13,6 @@ TITHI_NAMES = [
     "Shashti", "Saptami", "Ashtami", "Navami", "Dashami",
     "Ekadashi", "Dwadashi", "Trayodashi", "Chaturdashi", "Purnima / Amavasya"
 ]
-
-NAKSHATRA_NAMES = [
-    "Ashwini", "Bharani", "Krittika", "Rohini", "Mrigashira", "Ardra", "Punarvasu", "Pushya", "Ashlesha",
-    "Magha", "Purva Phalguni", "Uttara Phalguni", "Hasta", "Chitra", "Swati", "Vishakha", "Anuradha", "Jyeshtha",
-    "Mula", "Purva Ashadha", "Uttara Ashadha", "Shravana", "Dhanishta", "Shatabhisha", "Purva Bhadrapada", "Uttara Bhadrapada", "Revati"
-]
-
-
-
-VAAR_NAMES = ["Ravivar (Sunday)", "Somvar (Monday)", "Mangalvar (Tuesday)", "Budhvar (Wednesday)", "Guruvar (Thursday)", "Shukravar (Friday)", "Shanivar (Saturday)"]
 
 # 11 Karanas — seven movable Karanas repeat; four are fixed.
 #
@@ -51,16 +45,9 @@ YOGA_NAMES = [
 
 class AstrologicalDerivation:
     @staticmethod
-    def _partition_index(value: float, total_span: float, divisions: int) -> int:
-        """Return a half-open equal-part index with normalized-edge tolerance."""
-        scaled = value * divisions / total_span
-        nearest = round(scaled)
-        # Modulo after an absolute longitude can lose several ulps at repeated
-        # boundaries (notably 30/11-degree varga edges).
-        boundary_tolerance = 16.0 * math.ulp(total_span) * divisions / total_span
-        if abs(scaled - nearest) <= boundary_tolerance:
-            scaled = float(nearest)
-        return min(divisions - 1, int(math.floor(scaled)))
+    def _partition_index(value: float, total_span: float, divisions: int, wrap: bool = False) -> int:
+        """Return a stable half-open partition index with optional circular wrap."""
+        return partition_index(value, total_span, divisions, wrap=wrap)
 
     @staticmethod
     def _equal_division_index(degree_in_sign: float, divisions: int) -> int:
@@ -75,38 +62,37 @@ class AstrologicalDerivation:
         half-open: [start, end).  Normalisation makes 360 degrees identical
         to 0 degrees and avoids a position-60 indexing error.
         """
-        normalized = lunar_elongation % 360.0
-        half_tithi_position = AstrologicalDerivation._partition_index(normalized, 360.0, 60)
+        normalized = normalize_deg(lunar_elongation)
+        half_tithi_position = AstrologicalDerivation._partition_index(normalized, 360.0, 60, wrap=True)
         karana_name = KARANA_SEQUENCE_60[half_tithi_position]
         return karana_name, KARANA_NAMES.index(karana_name), half_tithi_position
 
     @staticmethod
-    def calculate_houses(jd_ut: float, lat: float, lon_geo: float, positions: dict[PlanetName, AstrologicalPosition], zodiac_order: list[ZodiacSign]) -> ZodiacSign:
-        """
-        Generates the mathematical Ascendant (Lagna) and applies the Vedic Whole-Sign House paradigm.
-        """
-        # Calculate houses using Placidus ('P') mathematically for the cusps, but explicitly extract Ascendant
-        swe.set_sid_mode(swe.SIDM_LAHIRI)
-        ayanamsa = swe.get_ayanamsa_ut(jd_ut)
-        cusps, ascmc = swe.houses(jd_ut, lat, lon_geo, b'P')
-        ascendant_longitude = (ascmc[0] - ayanamsa) % 360.0 # The exact Ecliptic intersection Ascendant shifted to Sidereal Lahiri
-
-        asc_sign_index = int(ascendant_longitude // 30)
+    def calculate_houses(
+        jd_ut: float, lat: float, lon_geo: float,
+        positions: dict[PlanetName, AstrologicalPosition],
+        zodiac_order: list[ZodiacSign],
+    ) -> tuple[ZodiacSign, float, dict[PlanetName, AstrologicalPosition]]:
+        """Compute a Lahiri sidereal ascendant and immutable whole-sign houses."""
+        if len(zodiac_order) != 12:
+            raise ValueError("zodiac_order must contain exactly 12 signs")
+        with EPHEMERIS_LOCK:
+            swe.set_sid_mode(swe.SIDM_LAHIRI)
+            _cusps, ascmc = swe.houses_ex(
+                jd_ut, lat, lon_geo, b'W', swe.FLG_SIDEREAL
+            )
+        ascendant_longitude = normalize_deg(ascmc[0])
+        asc_sign_index = partition_index(ascendant_longitude, 360.0, 12, wrap=True)
         ascendant_sign = zodiac_order[asc_sign_index]
 
-                # Apply Vedic Whole-Sign geometric shifting without mutating the
-        # upstream positional models. The returned mapping is the derived
-        # positional state owned by the chart computation.
         positioned = {}
         for name, pos in positions.items():
-            planet_sign_index = zodiac_order.index(pos.sign)
-            # 1st house is strictly the Ascendant's sign block
-            house_num = ((planet_sign_index - asc_sign_index) % 12) + 1
-            positioned[name] = pos.model_copy(update={"house_number": house_num})
-
-        positions.clear()
-        positions.update(positioned)
-        return ascendant_sign, ascendant_longitude
+            planet_sign_index = partition_index(
+                normalize_deg(pos.longitude_ecliptic), 360.0, 12, wrap=True
+            )
+            house_number = ((planet_sign_index - asc_sign_index) % 12) + 1
+            positioned[name] = pos.model_copy(update={"house_number": house_number})
+        return ascendant_sign, ascendant_longitude, positioned
 
 
     @staticmethod
@@ -115,8 +101,7 @@ class AstrologicalDerivation:
         Sub-divides the Ecliptic longitudes into deep karmic Varga metrics.
         Implements 19 Vargas: D1-D60 including D5, D6, D8, D11, D16, D20, D24, D27, D30, D40, D45.
         """
-        if not math.isfinite(lon) or not 0.0 <= lon < 360.0:
-            raise ValueError("Varga longitude must be finite and in [0, 360)")
+        lon = normalize_deg(lon)
         if len(zodiac_order) != 12:
             raise ValueError("zodiac_order must contain exactly 12 signs")
         vargas = {}
@@ -164,22 +149,23 @@ class AstrologicalDerivation:
 
         # 7a. D5 - Panchamsha (Fame/Power) — 5 divisions per sign
         d5_part = AstrologicalDerivation._equal_division_index(degree_in_sign, 5)
-        d5_start = sign_index if is_odd_sign else (sign_index + 4) % 12
-        vargas['D5_Panchamsha'] = zodiac_order[(d5_start + d5_part) % 12].value
+        d5_starts = (0, 10, 8, 2, 6) if is_odd_sign else (1, 5, 11, 9, 7)
+        vargas['D5_Panchamsha'] = zodiac_order[d5_starts[d5_part]].value
 
         # 7b. D6 - Shashthamsha (Health/Disease) — 6 divisions per sign
         d6_part = AstrologicalDerivation._equal_division_index(degree_in_sign, 6)
-        d6_start = sign_index if is_odd_sign else (sign_index + 5) % 12
+        d6_start = 0 if is_odd_sign else 6
         vargas['D6_Shashthamsha'] = zodiac_order[(d6_start + d6_part) % 12].value
 
         # 7c. D8 - Ashtamsha (Longevity/Obstacles) — 8 divisions per sign
         d8_part = AstrologicalDerivation._equal_division_index(degree_in_sign, 8)
-        d8_start = sign_index if is_odd_sign else (sign_index + 4) % 12
+        d8_start = (0, 8, 4)[sign_index % 3]
         vargas['D8_Ashtamsha'] = zodiac_order[(d8_start + d8_part) % 12].value
 
         # 7d. D11 - Ekadashamsha (Gains/Income) — 11 divisions per sign
         d11_part = AstrologicalDerivation._equal_division_index(degree_in_sign, 11)
-        d11_start = sign_index if is_odd_sign else (sign_index + 5) % 12
+        # Rudramsha convention: anti-zodiacal starting sign, then forward.
+        d11_start = (-sign_index) % 12
         vargas['D11_Ekadashamsha'] = zodiac_order[(d11_start + d11_part) % 12].value
 
         # 7e. D27 - Saptavimshamsha: the start signs cycle by natal sign
@@ -266,85 +252,97 @@ class AstrologicalDerivation:
         return vargottama
 
     @staticmethod
-    def calculate_panchang(jd_ut: float, sun_lon: float, moon_lon: float, lat: float, lon_geo: float) -> dict:
-        """
-        Derives the 5 limbs (Panchang) of time: Tithi, Vaar, Nakshatra, Yoga, Karana.
-        Focuses on Tithi, Paksha, and Sunrise-aware Vaar as requested.
-        """
-        # 1. Tithi & Paksha
-        sun_lon = sun_lon % 360.0
-        moon_lon = moon_lon % 360.0
-        diff = (moon_lon - sun_lon) % 360.0
-        tithi_index = AstrologicalDerivation._partition_index(diff, 360.0, 30)
-        paksha = "Shukla (Waxing)" if diff < 180.0 else "Krishna (Waning)"
+    def calculate_panchang(
+        jd_ut: float, sun_lon: float, moon_lon: float, lat: float, lon_geo: float,
+        tz: str | None = None,
+    ) -> dict:
+        """Calculate Panchang limbs and local sunrise/sunset context.
 
+        Vaar is assigned from the local civil date of the last sunrise at or
+        before birth, rather than from the UTC Julian-day integer.
+        """
+        sun_lon = normalize_deg(sun_lon)
+        moon_lon = normalize_deg(moon_lon)
+        diff = normalize_deg(moon_lon - sun_lon)
+        tithi_index = AstrologicalDerivation._partition_index(diff, 360.0, 30, wrap=True)
+        paksha = "Shukla (Waxing)" if diff < 180.0 else "Krishna (Waning)"
         tithi_num = (tithi_index % 15) + 1
         tithi_name = TITHI_NAMES[tithi_num - 1]
         if tithi_num == 15:
             tithi_name = "Purnima" if diff < 180.0 else "Amavasya"
 
-        # 2. Vaar (Vedic Day) - Accurate to Sunrise
-        # Find sunrise before/after JD
+        sunrise_jd = None
+        sunset_jd = None
         sunrise_status = "swisseph_rise_trans"
-        try:
-            # PySwissEph's current API is (jd, body, rsmi, geopos, ...).
-            # The former six-positional-argument call used the legacy C API
-            # order and raised TypeError, silently triggering the fallback.
-            res = swe.rise_trans(
-                jd_ut - 1.0, swe.SUN, swe.CALC_RISE, (lon_geo, lat, 0),
-                flags=swe.FLG_SWIEPH,
-            )
-            if res[0] != 0:
-                raise ValueError("sunrise not found for location/date")
-            sunrise_jd = res[1][0]
+        is_day_birth = None
+        geopos = (float(lon_geo), float(lat), 0.0)
 
-            # If current JD is before today's sunrise, it's technically the previous Vedic day
-            if jd_ut < sunrise_jd:
-                # Check sunrise of the day before
-                res_prev = swe.rise_trans(
-                    jd_ut - 1.5, swe.SUN, swe.CALC_RISE, (lon_geo, lat, 0),
-                    flags=swe.FLG_SWIEPH,
+        def _solar_event(start_jd: float, event_flag: int) -> float:
+            with EPHEMERIS_LOCK:
+                swe.set_sid_mode(swe.SIDM_LAHIRI)
+                status, times = swe.rise_trans(
+                    start_jd, swe.SUN, event_flag, geopos, flags=swe.FLG_SWIEPH
                 )
-                if res_prev[0] != 0:
-                    raise ValueError("previous sunrise not found for location/date")
-                sunrise_jd = res_prev[1][0]
-        except Exception:
-            # Preserve a result, but expose that sunrise-based weekday could
-            # not be calculated (e.g. circumpolar Sun or ephemeris error).
-            sunrise_jd = jd_ut
-            sunrise_status = "fallback_birth_jd"
+            if status != 0:
+                raise RuntimeError(f"Swiss Ephemeris solar event unavailable: {status}")
+            return float(times[0])
 
-        # Day of week (0=Sun, 1=Mon...)
-        day_index = int(math.floor(sunrise_jd + 1.5) % 7) # 0=Sunday, 1=Monday...
-        vaar = VAAR_NAMES[day_index]
+        try:
+            cursor = jd_ut - 1.2
+            sunrises = []
+            for _ in range(4):
+                candidate = _solar_event(cursor, swe.CALC_RISE)
+                if candidate <= jd_ut + 1e-10:
+                    sunrises.append(candidate)
+                    cursor = candidate + 1e-5
+                else:
+                    break
+            if not sunrises:
+                raise RuntimeError("No sunrise found at or before birth")
+            sunrise_jd = sunrises[-1]
+            sunset_jd = _solar_event(sunrise_jd + 1e-5, swe.CALC_SET)
+            is_day_birth = bool(sunrise_jd <= jd_ut < sunset_jd)
+        except Exception as exc:
+            sunrise_jd = None
+            sunset_jd = None
+            is_day_birth = None
+            sunrise_status = f"fallback_birth_jd:{type(exc).__name__}"
 
-        # 3. Nakshatra (Moon's Nakshatra)
-        nak_index = AstrologicalDerivation._partition_index(moon_lon, 360.0, 27)
+        reference_jd = sunrise_jd if sunrise_jd is not None else jd_ut
+        if tz:
+            try:
+                local_reference = TimeConverter.julian_day_to_local_datetime(reference_jd, tz)
+                vaar_index = (local_reference.weekday() + 1) % 7
+            except Exception:
+                vaar_index = int(math.floor(reference_jd + lon_geo / 360.0 + 1.5)) % 7
+                sunrise_status = "fallback_local_mean_solar_time"
+        else:
+            vaar_index = int(math.floor(reference_jd + lon_geo / 360.0 + 1.5)) % 7
+        vaar = VAAR_NAMES[vaar_index]
+
+        absolute_pada = AstrologicalDerivation._partition_index(moon_lon, 360.0, 108, wrap=True)
+        nak_index = absolute_pada // 4
+        pada = (absolute_pada % 4) + 1
         nak_name = NAKSHATRA_NAMES[nak_index]
-        nakshatra_span = 360.0 / 27.0
-        pada_offset = moon_lon % nakshatra_span
-        pada = AstrologicalDerivation._partition_index(pada_offset, nakshatra_span, 4) + 1
-
-        # 4. Karana: use the explicit 60 half-tithi sequence.  The legacy
-        # 0..10 name index is retained for API compatibility; the canonical
-        # position is included so clients can distinguish repeated Karanas.
         karana_name, karana_index, karana_position = AstrologicalDerivation.calculate_karana(diff)
-
-        # 5. Yoga (27 Yogas — based on Sun+Moon longitude sum)
-        sun_moon_sum = (sun_lon + moon_lon) % 360.0
-        yoga_index = AstrologicalDerivation._partition_index(sun_moon_sum, 360.0, 27)
+        yoga_index = AstrologicalDerivation._partition_index(normalize_deg(sun_lon + moon_lon), 360.0, 27, wrap=True)
         yoga_name = YOGA_NAMES[yoga_index]
+        moon_sign_index = AstrologicalDerivation._partition_index(moon_lon, 360.0, 12, wrap=True)
 
         return {
             "tithi": f"{tithi_name} ({tithi_num})",
             "tithi_index": tithi_index,
             "paksha": paksha,
             "vaar": vaar,
+            "vaar_index": vaar_index,
             "sunrise_jd_ut": sunrise_jd,
+            "sunset_jd_ut": sunset_jd,
+            "is_day_birth": is_day_birth,
             "sunrise_status": sunrise_status,
             "nakshatra": f"{nak_name} (Pada {pada})",
             "nakshatra_index": nak_index,
-            "moon_rashi": ZODIAC_ORDER[int(moon_lon // 30)].value,
+            "nakshatra_pada": pada,
+            "moon_rashi": ZODIAC_ORDER[moon_sign_index].value,
             "karana": karana_name,
             "karana_index": karana_index,
             "karana_half_tithi_position": karana_position,

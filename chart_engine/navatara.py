@@ -22,13 +22,8 @@ Two modes are computed:
   - Transit: current planet positions vs Janma Nakshatra (actionable)
 """
 
-NAKSHATRA_NAMES = [
-    "Ashwini", "Bharani", "Krittika", "Rohini", "Mrigashira", "Ardra",
-    "Punarvasu", "Pushya", "Ashlesha", "Magha", "Purva Phalguni",
-    "Uttara Phalguni", "Hasta", "Chitra", "Swati", "Vishakha", "Anuradha",
-    "Jyeshtha", "Mula", "Purva Ashadha", "Uttara Ashadha", "Shravana",
-    "Dhanishta", "Shatabhisha", "Purva Bhadrapada", "Uttara Bhadrapada", "Revati"
-]
+from chart_engine.constants import NAKSHATRA_NAMES
+from chart_engine.angle_utils import normalize_deg, partition_index
 
 TARA_DATA = {
     1: {"name": "Janma",     "quality": "Neutral", "keyword": "Body/Birth",       "description": "The birth star itself. Represents the physical self and core identity. Transit planets here are personally significant."},
@@ -48,17 +43,17 @@ PLANET_ORDER = ["Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn", 
 
 
 def _nak_index(longitude: float) -> int:
-    """Convert ecliptic longitude (0–360) to 0-based Nakshatra index (0–26)."""
-    return int(longitude % 360 / (360.0 / 27.0)) % 27
+    """Convert ecliptic longitude to a stable 0-based Nakshatra index."""
+    return partition_index(normalize_deg(longitude), 360.0, 27, wrap=True)
 
 
 def _tara_number(planet_nak: int, janma_nak: int) -> int:
     """
     Compute Tara number (1–9) for a planet nakshatra relative to Janma Nakshatra.
-    Formula: ((planet_nak - janma_nak) % 27) // 3 + 1
+    Tara groups repeat every nine Nakshatras.
     """
     offset = (planet_nak - janma_nak) % 27
-    return (offset // 3) + 1
+    return (offset % 9) + 1
 
 
 class NavataraChakra:
@@ -72,7 +67,8 @@ class NavataraChakra:
         nak_idx = _nak_index(planet_lon)
         tara_num = _tara_number(nak_idx, janma_nak)
         tara = TARA_DATA[tara_num]
-        pada = int((planet_lon % (360.0 / 27.0)) // (360.0 / 27.0 / 4.0)) + 1
+        absolute_pada = partition_index(normalize_deg(planet_lon), 360.0, 108, wrap=True)
+        pada = (absolute_pada % 4) + 1
         return {
             "planet":       planet_name,
             "nakshatra":    NAKSHATRA_NAMES[nak_idx],
@@ -96,12 +92,9 @@ class NavataraChakra:
             tara_counts[e["tara_name"]] = tara_counts.get(e["tara_name"], 0) + 1
 
         # Find which malefic Tara has the most planets (highest risk)
-        critical = None
-        for e in malefic_taras:
-            if e["planet"] in ("Saturn", "Mars", "Rahu", "Ketu"):
-                critical = e
-                break
-        if not critical and malefic_taras:
+        # Vadha is the most adverse Tara; report it ahead of Vipat/Pratyak.
+        critical = next((e for e in malefic_taras if e["tara_number"] == 7), None)
+        if critical is None and malefic_taras:
             critical = malefic_taras[0]
 
         return {
@@ -139,7 +132,8 @@ class NavataraChakra:
         """
         janma_nak = _nak_index(moon_lon)
         janma_name = NAKSHATRA_NAMES[janma_nak]
-        janma_pada = int((moon_lon % (360.0 / 27.0)) // (360.0 / 27.0 / 4.0)) + 1
+        janma_absolute_pada = partition_index(normalize_deg(moon_lon), 360.0, 108, wrap=True)
+        janma_pada = (janma_absolute_pada % 4) + 1
 
         # --- Natal Navatara ---
         natal_planets = []

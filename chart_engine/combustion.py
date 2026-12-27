@@ -25,7 +25,9 @@ wins the war.
 Reference: Brihat Parashara Hora Shastra, Chapters 7, 83
 """
 
-from typing import Dict, List, Tuple, Optional
+from typing import Any, Dict, List, Tuple, Optional
+import math
+from chart_engine.angle_utils import angular_distance
 from dataclasses import dataclass
 from enum import Enum
 
@@ -70,7 +72,7 @@ class CombustionResult:
     combustion_status: Dict[str, bool]
     combustion_distance: Dict[str, float]
     combustion_severity: Dict[str, str]
-    planetary_wars: List[Dict[str, str]]
+    planetary_wars: List[Dict[str, Any]]
     combustion_penalty: Dict[str, float]
 
     def to_dict(self) -> dict:
@@ -93,8 +95,7 @@ class CombustionEngine:
     @staticmethod
     def get_angular_distance(lon1: float, lon2: float) -> float:
         """Calculate the minimum angular distance between two longitudes."""
-        diff = abs(lon1 - lon2) % 360.0
-        return min(diff, 360.0 - diff)
+        return angular_distance(lon1, lon2)
 
     @staticmethod
     def detect_combustion(
@@ -111,10 +112,14 @@ class CombustionEngine:
         Returns:
             CombustionResult with full combustion analysis
         """
+        if "Sun" not in planet_longitudes:
+            raise ValueError("Sun longitude required for combustion analysis")
+        if not math.isfinite(float(planet_longitudes["Sun"])):
+            raise ValueError("Sun longitude must be finite")
         if retrograde_status is None:
             retrograde_status = {}
 
-        sun_lon = planet_longitudes.get("Sun", 0.0)
+        sun_lon = float(planet_longitudes["Sun"])
         combustion_status: Dict[str, bool] = {}
         combustion_distance: Dict[str, float] = {}
         combustion_severity: Dict[str, str] = {}
@@ -186,7 +191,7 @@ class CombustionEngine:
     def detect_planetary_war(
         planet_longitudes: Dict[str, float],
         planet_latitudes: Optional[Dict[str, float]] = None
-    ) -> List[Dict[str, str]]:
+    ) -> List[Dict[str, Any]]:
         """
         Detect planetary wars (Graha Yuddha) between planets.
 
@@ -230,8 +235,9 @@ class CombustionEngine:
                         winner = p2
                         loser = p1
                     else:
-                        winner = p1
-                        loser = p2
+                        brightness = {"Venus": 5, "Jupiter": 4, "Mercury": 3,
+                                      "Mars": 2, "Saturn": 1}
+                        winner, loser = (p1, p2) if brightness.get(p1, 0) >= brightness.get(p2, 0) else (p2, p1)
 
                     wars.append({
                         "planet1": p1,

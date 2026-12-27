@@ -17,6 +17,7 @@ References: BPHS Chapters 7, 47, 80-83; Jataka Parijata
 """
 
 from typing import Dict, List, Optional, Tuple, Set
+from chart_engine.angle_utils import normalize_deg
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -28,27 +29,27 @@ NAKSHATRA_DETAILS = [
     {"name": "Ashwini", "deity": "Ashwini Kumaras", "guna": "Tamas", "gana": "Deva", "gender": "M", "caste": "Vaishya", "yoni": "Horse", "nadi": "Adi"},
     {"name": "Bharani", "deity": "Yama", "guna": "Rajas", "gana": "Manushya", "gender": "F", "caste": "Mleccha", "yoni": "Elephant", "nadi": "Madhya"},
     {"name": "Krittika", "deity": "Agni", "guna": "Rajas", "gana": "Rakshasa", "gender": "F", "caste": "Brahmin", "yoni": "Sheep", "nadi": "Antya"},
-    {"name": "Rohini", "deity": "Brahma", "guna": "Rajas", "gana": "Manushya", "gender": "F", "caste": "Shudra", "yoni": "Serpent", "nadi": "Adi"},
+    {"name": "Rohini", "deity": "Brahma", "guna": "Rajas", "gana": "Manushya", "gender": "F", "caste": "Shudra", "yoni": "Serpent", "nadi": "Antya"},
     {"name": "Mrigashira", "deity": "Soma", "guna": "Tamas", "gana": "Deva", "gender": "N", "caste": "Farmer", "yoni": "Deer", "nadi": "Madhya"},
-    {"name": "Ardra", "deity": "Rudra", "guna": "Tamas", "gana": "Manushya", "gender": "F", "caste": "Butcher", "yoni": "Dog", "nadi": "Antya"},
+    {"name": "Ardra", "deity": "Rudra", "guna": "Tamas", "gana": "Manushya", "gender": "F", "caste": "Butcher", "yoni": "Dog", "nadi": "Adi"},
     {"name": "Punarvasu", "deity": "Aditi", "guna": "Sattva", "gana": "Deva", "gender": "M", "caste": "Vaishya", "yoni": "Cat", "nadi": "Adi"},
     {"name": "Pushya", "deity": "Brihaspati", "guna": "Tamas", "gana": "Deva", "gender": "M", "caste": "Kshatriya", "yoni": "Ram", "nadi": "Madhya"},
     {"name": "Ashlesha", "deity": "Naga", "guna": "Sattva", "gana": "Rakshasa", "gender": "F", "caste": "Mleccha", "yoni": "Cat", "nadi": "Antya"},
-    {"name": "Magha", "deity": "Pitrs", "guna": "Tamas", "gana": "Rakshasa", "gender": "F", "caste": "Shudra", "yoni": "Rat", "nadi": "Adi"},
+    {"name": "Magha", "deity": "Pitrs", "guna": "Tamas", "gana": "Rakshasa", "gender": "F", "caste": "Shudra", "yoni": "Rat", "nadi": "Antya"},
     {"name": "Purva Phalguni", "deity": "Bhaga", "guna": "Rajas", "gana": "Manushya", "gender": "F", "caste": "Brahmin", "yoni": "Rat", "nadi": "Madhya"},
-    {"name": "Uttara Phalguni", "deity": "Aryaman", "guna": "Rajas", "gana": "Manushya", "gender": "F", "caste": "Kshatriya", "yoni": "Cow", "nadi": "Antya"},
+    {"name": "Uttara Phalguni", "deity": "Aryaman", "guna": "Rajas", "gana": "Manushya", "gender": "F", "caste": "Kshatriya", "yoni": "Cow", "nadi": "Adi"},
     {"name": "Hasta", "deity": "Savitr", "guna": "Rajas", "gana": "Deva", "gender": "M", "caste": "Vaishya", "yoni": "Buffalo", "nadi": "Adi"},
     {"name": "Chitra", "deity": "Tvashtr", "guna": "Tamas", "gana": "Rakshasa", "gender": "F", "caste": "Farmer", "yoni": "Tiger", "nadi": "Madhya"},
     {"name": "Swati", "deity": "Vayu", "guna": "Tamas", "gana": "Deva", "gender": "F", "caste": "Butcher", "yoni": "Buffalo", "nadi": "Antya"},
-    {"name": "Vishakha", "deity": "Indra-Agni", "guna": "Sattva", "gana": "Rakshasa", "gender": "F", "caste": "Mleccha", "yoni": "Tiger", "nadi": "Adi"},
+    {"name": "Vishakha", "deity": "Indra-Agni", "guna": "Sattva", "gana": "Rakshasa", "gender": "F", "caste": "Mleccha", "yoni": "Tiger", "nadi": "Antya"},
     {"name": "Anuradha", "deity": "Mitra", "guna": "Tamas", "gana": "Deva", "gender": "M", "caste": "Shudra", "yoni": "Deer", "nadi": "Madhya"},
-    {"name": "Jyeshtha", "deity": "Indra", "guna": "Sattva", "gana": "Rakshasa", "gender": "F", "caste": "Farmer", "yoni": "Deer", "nadi": "Antya"},
+    {"name": "Jyeshtha", "deity": "Indra", "guna": "Sattva", "gana": "Rakshasa", "gender": "F", "caste": "Farmer", "yoni": "Deer", "nadi": "Adi"},
     {"name": "Mula", "deity": "Nirrti", "guna": "Tamas", "gana": "Rakshasa", "gender": "N", "caste": "Butcher", "yoni": "Dog", "nadi": "Adi"},
     {"name": "Purva Ashadha", "deity": "Apas", "guna": "Rajas", "gana": "Manushya", "gender": "F", "caste": "Brahmin", "yoni": "Monkey", "nadi": "Madhya"},
     {"name": "Uttara Ashadha", "deity": "Vishvedevas", "guna": "Rajas", "gana": "Manushya", "gender": "F", "caste": "Kshatriya", "yoni": "Mongoose", "nadi": "Antya"},
-    {"name": "Shravana", "deity": "Vishnu", "guna": "Rajas", "gana": "Deva", "gender": "M", "caste": "Mleccha", "yoni": "Monkey", "nadi": "Adi"},
+    {"name": "Shravana", "deity": "Vishnu", "guna": "Rajas", "gana": "Deva", "gender": "M", "caste": "Mleccha", "yoni": "Monkey", "nadi": "Antya"},
     {"name": "Dhanishta", "deity": "Vasus", "guna": "Tamas", "gana": "Rakshasa", "gender": "F", "caste": "Farmer", "yoni": "Lion", "nadi": "Madhya"},
-    {"name": "Shatabhisha", "deity": "Varuna", "guna": "Tamas", "gana": "Rakshasa", "gender": "N", "caste": "Butcher", "yoni": "Horse", "nadi": "Antya"},
+    {"name": "Shatabhisha", "deity": "Varuna", "guna": "Tamas", "gana": "Rakshasa", "gender": "N", "caste": "Butcher", "yoni": "Horse", "nadi": "Adi"},
     {"name": "Purva Bhadrapada", "deity": "Aja Ekapad", "guna": "Sattva", "gana": "Manushya", "gender": "M", "caste": "Brahmin", "yoni": "Lion", "nadi": "Adi"},
     {"name": "Uttara Bhadrapada", "deity": "Ahir Budhnya", "guna": "Sattva", "gana": "Manushya", "gender": "M", "caste": "Kshatriya", "yoni": "Cow", "nadi": "Madhya"},
     {"name": "Revati", "deity": "Pushan", "guna": "Sattva", "gana": "Deva", "gender": "F", "caste": "Shudra", "yoni": "Elephant", "nadi": "Antya"},
@@ -77,7 +78,7 @@ class SpecialFeaturesResult:
     sade_sati: Dict
     mangal_dosha: Dict
     pitra_dosha: Dict
-    upagrahas: Dict[str, float]
+    upagrahas: Dict[str, Optional[float]]
     special_lagnas: Dict[str, int]
     avasthas: Dict[str, Dict[str, str]]
     retrograde_scoring: Dict[str, float]
@@ -135,13 +136,17 @@ class SpecialFeaturesEngine:
         dosha_houses = {1, 2, 4, 7, 8, 12}
         from_lagna = mars_house in dosha_houses
 
-        moon_house = planet_houses.get("Moon", 0)
-        mars_from_moon = ((mars_house - moon_house) % 12) + 1
-        from_moon = mars_from_moon in dosha_houses
+        moon_house = planet_houses.get("Moon")
+        from_moon = False
+        if mars_house and moon_house:
+            mars_from_moon = ((mars_house - moon_house) % 12) + 1
+            from_moon = mars_from_moon in dosha_houses
 
-        venus_house = planet_houses.get("Venus", 0)
-        mars_from_venus = ((mars_house - venus_house) % 12) + 1
-        from_venus = mars_from_venus in dosha_houses
+        venus_house = planet_houses.get("Venus")
+        from_venus = False
+        if mars_house and venus_house:
+            mars_from_venus = ((mars_house - venus_house) % 12) + 1
+            from_venus = mars_from_venus in dosha_houses
 
         severity = "None"
         if from_lagna and from_moon and from_venus:
@@ -170,10 +175,8 @@ class SpecialFeaturesEngine:
             indicators.append("Sun-Saturn conjunction")
         if "Saturn" in planet_houses and "Rahu" in planet_houses and planet_houses["Saturn"] == planet_houses.get("Rahu", -1):
             indicators.append("Saturn-Rahu conjunction")
-        if "Sun" in planet_houses and planet_houses["Sun"] in {6, 8, 12}:
-            indicators.append("Sun in Dusthana (6/8/12)")
-        if "Rahu" in planet_houses and planet_houses["Rahu"] in {5, 9}:
-            indicators.append("Rahu in 5th or 9th")
+        # Dusthana placement alone is insufficient to diagnose Pitra Dosha;
+        # require an explicit Sun/Saturn/Rahu conjunction or affliction.
 
         return {"has_pitra_dosha": len(indicators) > 0, "indicators": indicators,
                 "severity": "Severe" if len(indicators) >= 3 else ("Moderate" if len(indicators) >= 2 else ("Mild" if len(indicators) == 1 else "None"))}
@@ -182,76 +185,132 @@ class SpecialFeaturesEngine:
     # 4. UPAGRAHAS (7 sub-planets)
     # ================================================================
     @staticmethod
-    def calculate_upagrahas(sun_lon: float) -> Dict[str, float]:
-        """Calculate 7 Upagrahas from Sun's longitude."""
-        dhooma = (sun_lon + 133.3333) % 360
-        vyatipata = (360 - dhooma + 180) % 360
-        parivesha = (vyatipata + 180) % 360
-        indrachapa = (360 - parivesha) % 360
-        upaketu = (indrachapa + 16.6667) % 360
-        gulika = (sun_lon + 150) % 360
-        kala = (sun_lon + 180) % 360
+    def calculate_upagrahas(sun_lon: float) -> Dict[str, Optional[float]]:
+        """Calculate the solar-longitude Upagrahas.
+
+        Gulika and Kala require weekday-specific sunrise/sunset subdivisions.
+        They are reported unavailable here rather than as fabricated offsets.
+        """
+        sun_lon = normalize_deg(sun_lon)
+        dhooma = normalize_deg(sun_lon + 133.33333333333334)
+        vyatipata = normalize_deg(360.0 - dhooma)
+        parivesha = normalize_deg(vyatipata + 180.0)
+        indrachapa = normalize_deg(360.0 - parivesha)
+        upaketu = normalize_deg(sun_lon + 330.0)
+        gulika = None
+        kala = None
 
         return {"Dhooma": round(dhooma, 2), "Vyatipata": round(vyatipata, 2),
                 "Parivesha": round(parivesha, 2), "Indrachapa": round(indrachapa, 2),
-                "Upaketu": round(upaketu, 2), "Gulika": round(gulika, 2), "Kala": round(kala, 2)}
+                "Upaketu": round(upaketu, 2), "Gulika": None, "Kala": None}
 
     # ================================================================
     # 5. SPECIAL LAGNAS
     # ================================================================
     @staticmethod
-    def calculate_special_lagnas(sun_lon: float, moon_lon: float, asc_lon: float,
-                                  birth_time_hours: float, sunrise_hours: float) -> Dict[str, int]:
-        """Calculate 6 special lagnas."""
-        # Hora Lagna: based on sunrise and birth time
-        elapsed_hours = birth_time_hours - sunrise_hours
-        if elapsed_hours < 0:
-            elapsed_hours += 24
-        hora_lagna = int(((elapsed_hours * 15) + asc_lon) // 30) % 12 + 1
+    def calculate_special_lagnas(
+        sun_lon: float, moon_lon: float, asc_lon: float,
+        birth_time_hours: float, sunrise_hours: float,
+    ) -> Dict[str, int]:
+        """Calculate time-based lagnas from the sunrise-anchored solar longitude."""
+        sun_lon = normalize_deg(sun_lon)
+        moon_lon = normalize_deg(moon_lon)
+        asc_lon = normalize_deg(asc_lon)
+        elapsed_hours = (birth_time_hours - sunrise_hours) % 24.0
 
-        # Ghatika Lagna: based on ghatikas from sunrise
-        ghatikas = elapsed_hours * 2.5
-        ghatika_lagna = int(((ghatikas * 30) + asc_lon) // 30) % 12 + 1
+        hora_lon = normalize_deg(sun_lon + elapsed_hours * 30.0)
+        bhava_lon = normalize_deg(sun_lon + elapsed_hours * 15.0)
+        ghati_lon = normalize_deg(sun_lon + elapsed_hours * 75.0)
 
-        # Bhava Lagna: time from sunrise × 5
-        bhava_lagna = int(((elapsed_hours * 5 * 30) + asc_lon) // 30) % 12 + 1
+        nakshatra_span = 360.0 / 27.0
+        moon_nakshatra_fraction = (moon_lon % nakshatra_span) / nakshatra_span
+        shree_lon = normalize_deg(asc_lon + moon_nakshatra_fraction * 360.0)
 
-        # Shree Lagna: based on Moon's nakshatra
-        shree_lagna = int(moon_lon // (360 / 27)) + 1
+        sign_lords = [
+            "Mars", "Venus", "Mercury", "Moon", "Sun", "Mercury",
+            "Venus", "Mars", "Jupiter", "Saturn", "Saturn", "Jupiter",
+        ]
+        moon_sign_idx = int(moon_lon // 30.0)
+        asc_sign_idx = int(asc_lon // 30.0)
+        ninth_lord_moon = sign_lords[(moon_sign_idx + 8) % 12]
+        ninth_lord_asc = sign_lords[(asc_sign_idx + 8) % 12]
+        kala_rays = {
+            "Sun": 30, "Moon": 16, "Mars": 6, "Mercury": 8,
+            "Jupiter": 10, "Venus": 12, "Saturn": 1,
+        }
+        ray_sum = kala_rays[ninth_lord_moon] + kala_rays[ninth_lord_asc]
+        indu_count = ray_sum % 12 or 12
+        indu_sign_idx = (moon_sign_idx + indu_count - 1) % 12
 
-        # Indu Lagna: based on Moon's position
-        indu_lagna = int(((moon_lon * 9) + asc_lon) // 30) % 12 + 1
+        hora_sign_idx = int(hora_lon // 30.0)
+        asc_count = (asc_sign_idx + 1) if asc_sign_idx % 2 == 0 else (12 - asc_sign_idx)
+        hora_count = (hora_sign_idx + 1) if hora_sign_idx % 2 == 0 else (12 - hora_sign_idx)
+        varnada_count = ((asc_count + hora_count - 1) % 12) + 1
+        varnada_sign_idx = (asc_sign_idx + varnada_count - 1) % 12
 
-        # Varnada Lagna: based on ascendant and hora lagna
-        varnada_lagna = ((asc_lon // 30 + hora_lagna - 1) % 12) + 1
+        return {
+            "Hora Lagna": int(hora_lon // 30.0) + 1,
+            "Bhava Lagna": int(bhava_lon // 30.0) + 1,
+            "Ghatika Lagna": int(ghati_lon // 30.0) + 1,
+            "Shree Lagna": int(shree_lon // 30.0) + 1,
+            "Indu Lagna": indu_sign_idx + 1,
+            "Varnada Lagna": varnada_sign_idx + 1,
+        }
 
-        return {"Hora Lagna": hora_lagna, "Ghatika Lagna": ghatika_lagna,
-                "Bhava Lagna": bhava_lagna, "Shree Lagna": shree_lagna,
-                "Indu Lagna": indu_lagna, "Varnada Lagna": varnada_lagna}
-
-    # ================================================================
     # 6. PLANETARY AVASTHAS
     # ================================================================
     @staticmethod
     def calculate_avasthas(planet_longitudes: Dict[str, float]) -> Dict[str, Dict[str, str]]:
-        """Calculate Baladi and Jagradadi avasthas for all planets."""
+        """Calculate Baladi by sign parity and Jagradadi by planetary dignity."""
+        sign_lords = [
+            "Mars", "Venus", "Mercury", "Moon", "Sun", "Mercury",
+            "Venus", "Mars", "Jupiter", "Saturn", "Saturn", "Jupiter",
+        ]
+        exaltation = {"Sun": 0, "Moon": 1, "Mars": 9, "Mercury": 5,
+                      "Jupiter": 3, "Venus": 11, "Saturn": 6}
+        debilitation = {"Sun": 6, "Moon": 7, "Mars": 3, "Mercury": 11,
+                        "Jupiter": 9, "Venus": 5, "Saturn": 0}
+        own_signs = {"Sun": {4}, "Moon": {3}, "Mars": {0, 7},
+                     "Mercury": {2, 5}, "Jupiter": {8, 11},
+                     "Venus": {1, 6}, "Saturn": {9, 10}}
+        friends = {
+            "Sun": {"Moon", "Mars", "Jupiter"}, "Moon": {"Sun", "Mercury"},
+            "Mars": {"Sun", "Moon", "Jupiter"}, "Mercury": {"Sun", "Venus"},
+            "Jupiter": {"Sun", "Moon", "Mars"}, "Venus": {"Mercury", "Saturn"},
+            "Saturn": {"Mercury", "Venus"},
+        }
+        enemies = {
+            "Sun": {"Venus", "Saturn"}, "Moon": set(), "Mars": {"Mercury"},
+            "Mercury": {"Moon"}, "Jupiter": {"Mercury", "Venus"},
+            "Venus": {"Sun", "Moon"}, "Saturn": {"Sun", "Moon", "Mars"},
+        }
+
         avasthas = {}
-        for p_name, p_lon in planet_longitudes.items():
-            deg_in_sign = p_lon % 30
-            baladi = "Unknown"
-            for start, end, name in AVASTHA_DEGREE_RANGES:
-                if start <= deg_in_sign < end:
-                    baladi = name
-                    break
-            jagradadi = "Unknown"
-            for start, end, name in AVASTHA_JAGRADADI:
-                if start <= deg_in_sign < end:
-                    jagradadi = name
-                    break
-            avasthas[p_name] = {"baladi": baladi, "jagradadi": jagradadi}
+        for planet, raw_lon in planet_longitudes.items():
+            lon = normalize_deg(raw_lon)
+            sign_idx = int(lon // 30.0)
+            degree = lon % 30.0
+            ranges = (AVASTHA_DEGREE_RANGES if sign_idx % 2 == 0
+                      else list(reversed(AVASTHA_DEGREE_RANGES)))
+            baladi = next(
+                (name for low, high, name in ranges if low <= degree < high),
+                "Unknown",
+            )
+            if planet in exaltation:
+                sign_lord = sign_lords[sign_idx]
+                if sign_idx == exaltation.get(planet, -1) or sign_idx in own_signs.get(planet, set()):
+                    jagradadi = "Jagrat (Awake)"
+                elif sign_idx == debilitation.get(planet, -1) or sign_lord in enemies.get(planet, set()):
+                    jagradadi = "Sushupti (Sleep)"
+                elif sign_lord in friends.get(planet, set()):
+                    jagradadi = "Swapna (Dream)"
+                else:
+                    jagradadi = "Swapna (Dream)"
+            else:
+                jagradadi = "Unknown"
+            avasthas[planet] = {"baladi": baladi, "jagradadi": jagradadi}
         return avasthas
 
-    # ================================================================
     # 7. RETROGRADE SCORING
     # ================================================================
     @staticmethod
@@ -309,9 +368,12 @@ class SpecialFeaturesEngine:
         if retrograde_status is None:
             retrograde_status = {}
         if nakshatra_indices is None:
-            nakshatra_indices = {p: int(lon // (360 / 27)) for p, lon in planet_longitudes.items()}
+            nakshatra_indices = {
+                p: int(normalize_deg(lon) * 27.0 / 360.0)
+                for p, lon in planet_longitudes.items()
+            }
 
-        moon_sign_idx = int(moon_lon // 30)
+        moon_sign_idx = int(normalize_deg(moon_lon) // 30)
 
         # 1. Sade Sati
         sade_sati = cls.analyze_sade_sati(moon_sign_idx, saturn_transit_sign)

@@ -10,7 +10,8 @@ Reference: Brihat Parashara Hora Shastra, Chapters 48-54
 
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from chart_engine.angle_utils import normalize_deg, partition_index
 
 
 # Classical Kalachakra tables: four nakshatra groups, each with four
@@ -76,7 +77,7 @@ class KalachakraPeriod:
     pada: int
     sign: str
     lord: str
-    duration_years: int
+    duration_years: float
     start_date: str
     end_date: str
 
@@ -91,24 +92,13 @@ class KalachakraDasha:
 
     @classmethod
     def calculate(cls, moon_lon: float, birth: datetime) -> List[KalachakraPeriod]:
-        NAK_SPAN = 360.0 / 27.0
-        if not 0 <= moon_lon < 360:
-            moon_lon %= 360
-
-                # Use exact rational scaling (27 nakshatras / 108 padas)
-        # instead of repeated division by the approximate floating span.
-        pada_position = (moon_lon * 108.0) / 360.0
-        nearest_integer = round(pada_position)
-        if abs(pada_position - nearest_integer) < 1e-10:
-            pada_position = float(nearest_integer)
-
-        if pada_position >= 108.0:
-            pada_position = 0.0
-            moon_lon = 0.0
-
-        nak_idx = int(pada_position // 4.0)
-        pada = int(pada_position % 4.0)
-
+        """Continue sequentially through subsequent padas for up to 120 years."""
+        moon_lon = normalize_deg(moon_lon)
+        current = (birth.replace(tzinfo=timezone.utc)
+                   if birth.tzinfo is None or birth.utcoffset() is None
+                   else birth.astimezone(timezone.utc))
+        absolute_pada = partition_index(moon_lon, 360.0, 108, wrap=True)
+        initial_fraction = (moon_lon * 108.0 / 360.0) - absolute_pada
         nakshatras = [
             "Ashwini", "Bharani", "Krittika", "Rohini", "Mrigashira", "Ardra",
             "Punarvasu", "Pushya", "Ashlesha", "Magha", "Purva Phalguni",
@@ -117,63 +107,47 @@ class KalachakraDasha:
             "Shravana", "Dhanishtha", "Shatabhisha", "Purva Bhadrapada",
             "Uttara Bhadrapada", "Revati",
         ]
-        nakshatra = nakshatras[nak_idx]
-        group = next(name for name, members in KALACHAKRA_GROUPS.items()
-                     if nakshatra in members)
-
-        sequence = KALACHAKRA_SEQUENCES[group][pada]
-        paramayush = KALACHAKRA_PARAMAYUSH[group][pada]
-        pada_position = (moon_lon * 108.0) / 360.0
-        nearest_integer = round(pada_position)
-        if abs(pada_position - nearest_integer) < 1e-10:
-            pada_position = float(nearest_integer)
-        elapsed_fraction = pada_position - int(pada_position)
-        # Guard the exact end of a pada against floating-point spillover.
-        elapsed_fraction = min(1.0 - 1e-12, max(0.0, elapsed_fraction))
-        elapsed_years = elapsed_fraction * paramayush
-
-        DAYS = 365.2425
-        periods = []
-        cumulative = 0.0
-
-        for idx, sign in enumerate(sequence):
-            duration = KALACHAKRA_SIGN_YEARS[sign]
-            next_cumulative = cumulative + duration
-
-            if elapsed_years >= next_cumulative:
-                cumulative = next_cumulative
-                continue
-
-            remaining_first = next_cumulative - elapsed_years
-            current = birth
-            end = current + timedelta(days=remaining_first * DAYS)
-            periods.append(KalachakraPeriod(
-                nak_idx, pada, sign, KALACHAKRA_LORDS[sign], duration,
-                current.strftime("%d-%b, %Y"), end.strftime("%d-%b, %Y")
-            ))
-            current = end
-
-            for following_sign in sequence[idx + 1:]:
-                duration = KALACHAKRA_SIGN_YEARS[following_sign]
-                end = current + timedelta(days=duration * DAYS)
-                periods.append(KalachakraPeriod(
-                    -1, -1, following_sign, KALACHAKRA_LORDS[following_sign], duration,
-                    current.strftime("%d-%b, %Y"), end.strftime("%d-%b, %Y")
-                ))
-                current = end
-
-            return periods
-
-        return []
+        periods: List[KalachakraPeriod] = []
+        cumulative_years = 0.0
+        for offset in range(108):
+            pada_index = (absolute_pada + offset) % 108
+            nak_idx, pada_zero = divmod(pada_index, 4)
+            pada_number = pada_zero + 1
+            nak_name = nakshatras[nak_idx]
+            group = next(name for name, members in KALACHAKRA_GROUPS.items()
+                         if nak_name in members)
+            sequence = KALACHAKRA_SEQUENCES[group][pada_zero]
+            paramayush = KALACHAKRA_PARAMAYUSH[group][pada_zero]
+            elapsed = initial_fraction * paramayush if offset == 0 else 0.0
+            within_sequence = 0.0
+            for sign in sequence:
+                nominal = float(KALACHAKRA_SIGN_YEARS[sign])
+                next_cumulative = within_sequence + nominal
+                consumed = max(0.0, elapsed - within_sequence)
+                remaining = max(0.0, nominal - consumed)
+                if remaining > 1e-12:
+                    end_date = current + timedelta(days=remaining * 365.2425)
+                    periods.append(KalachakraPeriod(
+                        nak_idx, pada_number, sign, KALACHAKRA_LORDS[sign],
+                        remaining, current.isoformat(), end_date.isoformat()
+                    ))
+                    current = end_date
+                    cumulative_years += remaining
+                within_sequence = next_cumulative
+                if cumulative_years >= 120.0:
+                    return periods
+        return periods
 
     @classmethod
     def get_current(cls, periods: List[KalachakraPeriod],
                     target: datetime) -> Optional[KalachakraPeriod]:
+        target_utc = (target.replace(tzinfo=timezone.utc)
+                      if target.tzinfo is None or target.utcoffset() is None
+                      else target.astimezone(timezone.utc))
         for p in periods:
-            s = datetime.strptime(p.start_date, "%d-%b, %Y")
-            e = datetime.strptime(p.end_date, "%d-%b, %Y")
-            if s <= target < e:
-
+            s = datetime.fromisoformat(p.start_date) if "T" in p.start_date else datetime.strptime(p.start_date, "%d-%b, %Y").replace(tzinfo=timezone.utc)
+            e = datetime.fromisoformat(p.end_date) if "T" in p.end_date else datetime.strptime(p.end_date, "%d-%b, %Y").replace(tzinfo=timezone.utc)
+            if s <= target_utc < e:
                 return p
         return None
 

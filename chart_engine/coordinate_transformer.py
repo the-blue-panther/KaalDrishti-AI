@@ -1,11 +1,7 @@
+import math
 from chart_engine.models import RawAstronomicalState, AstrologicalPosition, ZodiacSign, PlanetName
-
-# Zodiac spans strictly 30 degree bounds sequentially from 0.0 to 360.0
-ZODIAC_ORDER = [
-    ZodiacSign.ARIES, ZodiacSign.TAURUS, ZodiacSign.GEMINI, ZodiacSign.CANCER,
-    ZodiacSign.LEO, ZodiacSign.VIRGO, ZodiacSign.LIBRA, ZodiacSign.SCORPIO,
-    ZodiacSign.SAGITTARIUS, ZodiacSign.CAPRICORN, ZodiacSign.AQUARIUS, ZodiacSign.PISCES
-]
+from chart_engine.constants import ZODIAC_ORDER
+from chart_engine.angle_utils import normalize_deg, partition_index
 
 class CoordinateTransformer:
     @staticmethod
@@ -17,19 +13,17 @@ class CoordinateTransformer:
         positions = {}
 
         for name, state in raw_states.items():
-            lon = state.longitude_ecliptic
+            lon = normalize_deg(state.longitude_ecliptic)
 
-            # 1. Segment Sign Boundary
-            sign_index = int(lon // 30)
+            # Integer partitioning avoids floating drift at nakshatra/pada edges.
+            sign_index = partition_index(lon, 360.0, 12, wrap=True)
             sign = ZODIAC_ORDER[sign_index]
+            absolute_pada = partition_index(lon, 360.0, 108, wrap=True)
+            nak_index = absolute_pada // 4
+            pada_index = (absolute_pada % 4) + 1
 
-            # 2. Segment Nakshatra Boundary (13.333333... degrees per Nakshatra)
-            nak_index = int(lon // (360.0 / 27.0))
-
-            # 3. Segment Pada fractional block (3.333333... degrees per Pada)
-            pada_index = int((lon % (360.0 / 27.0)) // (360.0 / 27.0 / 4.0)) + 1
-
-            # 4. Check velocity physics for Retrograde status
+            if not math.isfinite(float(state.speed)):
+                raise ValueError(f"Non-finite longitudinal speed for {name.value}")
             is_retro = state.speed < 0
             # Classical exception: Rahu and Ketu are permanently classified as Retrograde irrespective of mathematical wobble.
             if name in [PlanetName.RAHU, PlanetName.KETU]:
@@ -41,7 +35,7 @@ class CoordinateTransformer:
                 latitude=state.latitude,
                 speed=state.speed,
                 sign=sign,
-                house_number=-1, # Delegated to AstrologicalDerivation for ascendant computation
+                house_number=None, # Filled after the ascendant is known
                 nakshatra_index=nak_index,
                 nakshatra_pada=pada_index,
                 is_retrograde=is_retro
