@@ -68,32 +68,31 @@ class AstrologicalDerivation:
         return karana_name, KARANA_NAMES.index(karana_name), half_tithi_position
 
     @staticmethod
-    def calculate_houses(jd_ut: float, lat: float, lon_geo: float, positions: dict[PlanetName, AstrologicalPosition], zodiac_order: list[ZodiacSign]) -> ZodiacSign:
-        """
-        Generates the mathematical Ascendant (Lagna) and applies the Vedic Whole-Sign House paradigm.
-        """
-        # Calculate houses using Placidus ('P') mathematically for the cusps, but explicitly extract Ascendant
-        swe.set_sid_mode(swe.SIDM_LAHIRI)
-        ayanamsa = swe.get_ayanamsa_ut(jd_ut)
-        cusps, ascmc = swe.houses(jd_ut, lat, lon_geo, b'P')
-        ascendant_longitude = (ascmc[0] - ayanamsa) % 360.0 # The exact Ecliptic intersection Ascendant shifted to Sidereal Lahiri
-
-        asc_sign_index = int(ascendant_longitude // 30)
+    def calculate_houses(
+        jd_ut: float, lat: float, lon_geo: float,
+        positions: dict[PlanetName, AstrologicalPosition],
+        zodiac_order: list[ZodiacSign],
+    ) -> tuple[ZodiacSign, float, dict[PlanetName, AstrologicalPosition]]:
+        """Compute a Lahiri sidereal ascendant and immutable whole-sign houses."""
+        if len(zodiac_order) != 12:
+            raise ValueError("zodiac_order must contain exactly 12 signs")
+        with EPHEMERIS_LOCK:
+            swe.set_sid_mode(swe.SIDM_LAHIRI)
+            _cusps, ascmc = swe.houses_ex(
+                jd_ut, lat, lon_geo, b'W', swe.FLG_SIDEREAL
+            )
+        ascendant_longitude = normalize_deg(ascmc[0])
+        asc_sign_index = partition_index(ascendant_longitude, 360.0, 12, wrap=True)
         ascendant_sign = zodiac_order[asc_sign_index]
 
-                # Apply Vedic Whole-Sign geometric shifting without mutating the
-        # upstream positional models. The returned mapping is the derived
-        # positional state owned by the chart computation.
         positioned = {}
         for name, pos in positions.items():
-            planet_sign_index = zodiac_order.index(pos.sign)
-            # 1st house is strictly the Ascendant's sign block
-            house_num = ((planet_sign_index - asc_sign_index) % 12) + 1
-            positioned[name] = pos.model_copy(update={"house_number": house_num})
-
-        positions.clear()
-        positions.update(positioned)
-        return ascendant_sign, ascendant_longitude
+            planet_sign_index = partition_index(
+                normalize_deg(pos.longitude_ecliptic), 360.0, 12, wrap=True
+            )
+            house_number = ((planet_sign_index - asc_sign_index) % 12) + 1
+            positioned[name] = pos.model_copy(update={"house_number": house_number})
+        return ascendant_sign, ascendant_longitude, positioned
 
 
     @staticmethod
@@ -102,8 +101,7 @@ class AstrologicalDerivation:
         Sub-divides the Ecliptic longitudes into deep karmic Varga metrics.
         Implements 19 Vargas: D1-D60 including D5, D6, D8, D11, D16, D20, D24, D27, D30, D40, D45.
         """
-        if not math.isfinite(lon) or not 0.0 <= lon < 360.0:
-            raise ValueError("Varga longitude must be finite and in [0, 360)")
+        lon = normalize_deg(lon)
         if len(zodiac_order) != 12:
             raise ValueError("zodiac_order must contain exactly 12 signs")
         vargas = {}
@@ -151,22 +149,23 @@ class AstrologicalDerivation:
 
         # 7a. D5 - Panchamsha (Fame/Power) — 5 divisions per sign
         d5_part = AstrologicalDerivation._equal_division_index(degree_in_sign, 5)
-        d5_start = sign_index if is_odd_sign else (sign_index + 4) % 12
-        vargas['D5_Panchamsha'] = zodiac_order[(d5_start + d5_part) % 12].value
+        d5_starts = (0, 10, 8, 2, 6) if is_odd_sign else (1, 5, 11, 9, 7)
+        vargas['D5_Panchamsha'] = zodiac_order[d5_starts[d5_part]].value
 
         # 7b. D6 - Shashthamsha (Health/Disease) — 6 divisions per sign
         d6_part = AstrologicalDerivation._equal_division_index(degree_in_sign, 6)
-        d6_start = sign_index if is_odd_sign else (sign_index + 5) % 12
+        d6_start = 0 if is_odd_sign else 6
         vargas['D6_Shashthamsha'] = zodiac_order[(d6_start + d6_part) % 12].value
 
         # 7c. D8 - Ashtamsha (Longevity/Obstacles) — 8 divisions per sign
         d8_part = AstrologicalDerivation._equal_division_index(degree_in_sign, 8)
-        d8_start = sign_index if is_odd_sign else (sign_index + 4) % 12
+        d8_start = (0, 8, 4)[sign_index % 3]
         vargas['D8_Ashtamsha'] = zodiac_order[(d8_start + d8_part) % 12].value
 
         # 7d. D11 - Ekadashamsha (Gains/Income) — 11 divisions per sign
         d11_part = AstrologicalDerivation._equal_division_index(degree_in_sign, 11)
-        d11_start = sign_index if is_odd_sign else (sign_index + 5) % 12
+        # Rudramsha convention: anti-zodiacal starting sign, then forward.
+        d11_start = (-sign_index) % 12
         vargas['D11_Ekadashamsha'] = zodiac_order[(d11_start + d11_part) % 12].value
 
         # 7e. D27 - Saptavimshamsha: the start signs cycle by natal sign
