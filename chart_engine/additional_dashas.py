@@ -213,45 +213,20 @@ class AdditionalDashaSystems:
     def calculate_all(cls, birth: datetime, moon_lon: float,
                       asc_sign_idx: int = 0,
                       planet_signs: Optional[Dict[str, int]] = None) -> Dict[str, List[DashaPeriod]]:
-        if planet_signs is None:
-            planet_signs = {}
+        """Quarantine unverified systems instead of returning fabricated timelines."""
+        systems = ("Narayana", "Shoola", "Trikona", "Drig", "Panchottari",
+                   "Dwadashottari", "Mandook", "Karaka")
+        return {name: [] for name in systems}
 
-        result = {}
-        try:
-            result["Narayana"] = cls.narayana_dasha(birth, asc_sign_idx, planet_signs)
-        except Exception:
-            result["Narayana"] = []
-        try:
-            result["Shoola"] = cls.shoola_dasha(birth, asc_sign_idx)
-        except Exception:
-            result["Shoola"] = []
-        try:
-            result["Trikona"] = cls.trikona_dasha(birth, asc_sign_idx, planet_signs)
-        except Exception:
-            result["Trikona"] = []
-        try:
-            result["Drig"] = cls.drig_dasha(birth, moon_lon)
-        except Exception:
-            result["Drig"] = []
-        try:
-            result["Panchottari"] = cls.panchottari_dasha(birth)
-        except Exception:
-            result["Panchottari"] = []
-        try:
-            venus_idx = planet_signs.get("Venus", 6)
-            result["Dwadashottari"] = cls.dwadashottari_dasha(birth, venus_idx)
-        except Exception:
-            result["Dwadashottari"] = []
-        try:
-            result["Mandook"] = cls.mandook_dasha(birth, asc_sign_idx, planet_signs)
-        except Exception:
-            result["Mandook"] = []
-        try:
-            result["Karaka"] = cls.karaka_dasha(birth)
-        except Exception:
-            result["Karaka"] = []
+    @staticmethod
+    def component_status() -> Dict[str, str]:
+        """Machine-readable status for systems awaiting classical reference verification."""
+        return {
+            name: "experimental_placeholder: sequence and applicability require reference-chart verification"
+            for name in ("Narayana", "Shoola", "Trikona", "Drig", "Panchottari",
+                         "Dwadashottari", "Mandook", "Karaka")
+        }
 
-        return result
 
 
 # ================================================================
