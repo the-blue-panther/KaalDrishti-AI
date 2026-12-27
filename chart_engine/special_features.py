@@ -190,7 +190,7 @@ class SpecialFeaturesEngine:
 
         Gulika and Kala require weekday-specific sunrise/sunset subdivisions.
         They are reported unavailable here rather than as fabricated offsets.
-        ""
+        """
         sun_lon = normalize_deg(sun_lon)
         dhooma = normalize_deg(sun_lon + 133.33333333333334)
         vyatipata = normalize_deg(360.0 - dhooma)
