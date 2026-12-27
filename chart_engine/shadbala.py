@@ -16,6 +16,7 @@ Reference: Brihat Parashara Hora Shastra, Chapter 27
 """
 
 from dataclasses import dataclass
+import math
 from typing import Dict, Optional
 from chart_engine.angle_utils import normalize_deg
 from enum import Enum

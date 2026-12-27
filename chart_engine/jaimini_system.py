@@ -52,14 +52,9 @@ ZODIAC_ORDER = list(ZodiacSign)
 # AK > AmK > BK > MK > PK > GK > DK
 
 CHARA_KARAKA_NAMES = [
-    "Atmakaraka (AK)",      # Soul — highest degree planet
-    "Amatyakaraka (AmK)",   # Career/Minister — 2nd highest
-    "Bhratrukaraka (BK)",   # Siblings — 3rd
-    "Matrukaraka (MK)",     # Mother — 4th
-    "Pitrukaraka (PK)",     # Father — 5th
-    "Putrakaraka (PK2)",    # Children — 6th
-    "Gnatikaraka (GK)",     # Relatives/Obstacles — 7th
-    "Darakaraka (DK)",      # Spouse — lowest degree
+    "Atmakaraka (AK)", "Amatyakaraka (AmK)", "Bhratrukaraka (BK)",
+    "Matrukaraka (MK)", "Putrakaraka (PK)", "Gnatikaraka (GK)",
+    "Darakaraka (DK)",
 ]
 
 # ============================================================

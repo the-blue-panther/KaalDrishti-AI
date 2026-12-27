@@ -66,18 +66,25 @@ class AstronomyCore:
         return raw_state_cache
 
     @staticmethod
-    def calculate_one_raw_state(jd_ut: float, name: PlanetName) -> RawAstronomicalState:
-        """Calculate one Lahiri sidereal position for efficient transit searches."""
+    def calculate_one_raw_state(
+        jd_ut: float, name: PlanetName, node_mode: str = "mean"
+    ) -> RawAstronomicalState:
+        """Calculate one Lahiri sidereal position with a selectable node model."""
         if name not in PLANET_MAP and name != PlanetName.KETU:
             raise ValueError(f"unsupported ephemeris body: {name}")
-        swe_id = swe.MEAN_NODE if name == PlanetName.KETU else PLANET_MAP[name]
+        if node_mode not in {"mean", "true"}:
+            raise ValueError("node_mode must be 'mean' or 'true'")
+        node_id = swe.TRUE_NODE if node_mode == "true" else swe.MEAN_NODE
+        swe_id = node_id if name in {PlanetName.RAHU, PlanetName.KETU} else PLANET_MAP[name]
         flags = swe.FLG_SWIEPH | swe.FLG_SIDEREAL | swe.FLG_SPEED
-        with _EPHEMERIS_LOCK:
-            swe.set_sid_mode(swe.SIDM_LAHIRI)
+        with swiss_ephemeris_session(swe.SIDM_LAHIRI):
             result, ret_flag = swe.calc_ut(jd_ut, swe_id, flags)
+        if ret_flag < 0:
+            raise RuntimeError(f"Swiss Ephemeris failed for {name.value}: flag={ret_flag}")
         lon, lat, _dist, speed_lon, _speed_lat, _speed_dist = result
+        lon = normalize_deg(lon)
         if name == PlanetName.KETU:
-            lon = (lon + 180.0) % 360.0
+            lon = normalize_deg(lon + 180.0)
             lat = 0.0
         return RawAstronomicalState(
             planet_id=-1 if name == PlanetName.KETU else swe_id,

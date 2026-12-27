@@ -7,7 +7,7 @@ from chart_engine.core_config import EPHEMERIS_LOCK
 class TimeConverter:
     @staticmethod
     def julian_day_to_utc_datetime(jd_ut: float) -> datetime:
-        """Convert UT Julian Day to a naive UTC datetime for legacy timeline APIs."""
+        """Convert UT Julian Day to a timezone-aware UTC datetime."""
         if not math.isfinite(float(jd_ut)):
             raise ValueError("jd_ut must be finite")
         with EPHEMERIS_LOCK:
@@ -19,7 +19,7 @@ class TimeConverter:
     @staticmethod
     def julian_day_to_local_datetime(jd_ut: float, timezone_str: str) -> datetime:
         """Convert UT Julian Day to an aware local datetime in an IANA zone."""
-        utc_dt = TimeConverter.julian_day_to_utc_datetime(jd_ut).replace(tzinfo=timezone.utc)
+        utc_dt = TimeConverter.julian_day_to_utc_datetime(jd_ut)
         return utc_dt.astimezone(pytz.timezone(timezone_str))
 
     @staticmethod
@@ -34,7 +34,7 @@ class TimeConverter:
         Converts a UTC datetime object tightly into the Universal Time Julian Day (JD).
         This is the mathematical root requirement by PySwissEph.
         """
-        if utc_dt.tzinfo is None:
+        if utc_dt.tzinfo is None or utc_dt.utcoffset() is None:
             raise ValueError("utc_dt must be timezone-aware")
         utc_dt = utc_dt.astimezone(timezone.utc)
         year = utc_dt.year
