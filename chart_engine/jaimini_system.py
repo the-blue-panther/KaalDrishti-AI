@@ -200,12 +200,15 @@ class JaiminiSystem:
     @classmethod
     def calculate_arudha_pada(cls, house: int, lord_house: int) -> int:
         """Calculate Arudha Pada for a house."""
-        diff = ((lord_house - house) % 12)
-        arudha = (house + diff) % 12
-        if arudha == 0:
-            arudha = 12
+        if not 1 <= house <= 12 or not 1 <= lord_house <= 12:
+            raise ValueError("house and lord_house must be in 1..12")
+        diff = (lord_house - house) % 12
+        arudha = ((house + diff - 1) % 12) + 1
+        seventh_from_house = ((house + 6 - 1) % 12) + 1
         if arudha == house:
-            arudha = ((house + 10) % 12) or 12
+            arudha = ((house + 9 - 1) % 12) + 1
+        elif arudha == seventh_from_house:
+            arudha = ((house + 3 - 1) % 12) + 1
         return arudha
 
     @classmethod
@@ -220,11 +223,11 @@ class JaiminiSystem:
             lord_name = house_lords.get(house, house_lords.get(str(house)))
             if isinstance(lord_name, dict):
                 lord_name = lord_name.get("lord", "")
-            if lord_name and lord_name in planet_houses:
-                lord_house = planet_houses[lord_name]
-            else:
-                lord_house = ((asc_sign_idx + house - 1) % 12) + 1
-
+            if not lord_name:
+                raise ValueError(f"Missing house lord for bhava {house}")
+            if lord_name not in planet_houses:
+                raise ValueError(f"House lord {lord_name!r} has no computed house")
+            lord_house = planet_houses[lord_name]
             arudha = cls.calculate_arudha_pada(house, lord_house)
             arudha_padas[house] = arudha
             bhava_padas[house] = arudha
@@ -236,9 +239,11 @@ class JaiminiSystem:
     # 3. JAIMINI ASPECTS (Rashi Drishti)
     # ================================================================
     @classmethod
-    def calculate_rashi_drishti(cls) -> Dict[int, List[int]]:
-        """Calculate Rashi Drishti (sign-to-sign aspects) for all 12 signs."""
-        drishti = {h: [] for h in range(1, 13)}
+    def calculate_rashi_drishti(cls, asc_sign_idx: int | None = None) -> Dict[int, List[int]]:
+        """Calculate sign aspects, optionally re-keyed as houses from the Lagna."""
+        if asc_sign_idx is not None and not 0 <= asc_sign_idx < 12:
+            raise ValueError("asc_sign_idx must be in 0..11")
+        sign_drishti = {sign + 1: [] for sign in range(12)}
 
         for sign_idx in range(12):
             house = sign_idx + 1
@@ -246,19 +251,26 @@ class JaiminiSystem:
             if sign_idx in MOVABLE_SIGNS:
                 for fixed_idx in FIXED_SIGNS:
                     if abs(sign_idx - fixed_idx) not in [0, 1, 11]:
-                        drishti[house].append(fixed_idx + 1)
+                        sign_drishti[house].append(fixed_idx + 1)
 
             elif sign_idx in FIXED_SIGNS:
                 for movable_idx in MOVABLE_SIGNS:
                     if abs(sign_idx - movable_idx) not in [0, 1, 11]:
-                        drishti[house].append(movable_idx + 1)
+                        sign_drishti[house].append(movable_idx + 1)
 
             elif sign_idx in DUAL_SIGNS:
                 for dual_idx in DUAL_SIGNS:
                     if dual_idx != sign_idx:
-                        drishti[house].append(dual_idx + 1)
+                        sign_drishti[house].append(dual_idx + 1)
 
-        return drishti
+        if asc_sign_idx is None:
+            return sign_drishti
+        return {
+            ((sign_key - asc_sign_idx - 1) % 12) + 1: [
+                ((target_sign - asc_sign_idx - 1) % 12) + 1 for target_sign in targets
+            ]
+            for sign_key, targets in sign_drishti.items()
+        }
 
     # ================================================================
     # 4. ARGALA
@@ -299,7 +311,7 @@ class JaiminiSystem:
 
         karakas = cls.calculate_chara_karakas(planet_longitudes)
         arudha = cls.calculate_arudhas(asc_sign_idx, planet_houses, house_lords)
-        rashi_drishti = cls.calculate_rashi_drishti()
+        rashi_drishti = cls.calculate_rashi_drishti(asc_sign_idx)
         argala = cls.calculate_argala(planet_houses)
 
         return JaiminiResult(

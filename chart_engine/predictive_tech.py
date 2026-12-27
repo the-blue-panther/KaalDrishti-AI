@@ -52,9 +52,9 @@ ZODIAC_ORDER = list(ZodiacSign)
 # Fire signs: 7th and 9th navamsha, Earth signs: 1st and 5th,
 # Air signs: 1st and 7th, Water signs: 5th and 9th
 PUSKAR_NAVAMSHA = {
-    0: [7, 9], 1: [1, 5], 2: [1, 7], 3: [5, 9],
-    4: [7, 9], 5: [1, 5], 6: [1, 7], 7: [5, 9],
-    8: [7, 9], 9: [1, 5], 10: [1, 7], 11: [5, 9]
+    0: [7, 9], 1: [3, 5], 2: [6, 8], 3: [1, 3],
+    4: [7, 9], 5: [3, 5], 6: [6, 8], 7: [1, 3],
+    8: [7, 9], 9: [3, 5], 10: [6, 8], 11: [1, 3],
 }
 
 # ============================================================
@@ -192,7 +192,7 @@ class PredictiveTechEngine:
             factors.append("Purna Tithi — auspicious for ceremonies")
 
         # Nakshatra check
-        fixed_naks = {0,1,2,3,12,13,14,15,20,21}  # Ashwini through Rohini, Hasta through Swati, Purva Ashadha through Shravana
+        fixed_naks = {3, 11, 20, 25}  # Rohini, Uttara Phalguni, Uttara Ashadha, Uttara Bhadrapada
         if nak_index in fixed_naks:
             quality_score += 0.5
             factors.append(f"Fixed/Sthira Nakshatra — good for long-term activities")
@@ -241,22 +241,8 @@ class PredictiveTechEngine:
     # ================================================================
     @staticmethod
     def calculate_bhavat_bhavam() -> Dict[int, int]:
-        """Calculate Bhavat Bhavam — house-to-house derivations."""
-        # Key derivations: 7th from a house is the house itself (e.g., 7th from 7th = 1st)
-        derivations = {}
-        derivations[1] = 7  # 7th from 7th = 1st (Self from partner perspective)
-        derivations[2] = 8  # 8th from 8th = 2nd (Wealth from obstacles perspective)
-        derivations[3] = 9  # 9th from 9th = 3rd (Siblings from fortune perspective)
-        derivations[4] = 10
-        derivations[5] = 11
-        derivations[6] = 12
-        derivations[7] = 1
-        derivations[8] = 2
-        derivations[9] = 3
-        derivations[10] = 4
-        derivations[11] = 5
-        derivations[12] = 6
-        return derivations
+        """Return the derived house (Nth from the Nth) for houses 1..12."""
+        return {house: ((2 * house - 2) % 12) + 1 for house in range(1, 13)}
 
     # ================================================================
     # 5. PUSKAR NAVAMSHA DETECTION

@@ -154,7 +154,8 @@ class AshtakavargaEngine:
     def _calculate_planet_bindu(
         planet: Planet,
         planet_house: int,
-        all_planet_houses: Dict[str, int]
+        all_planet_houses: Dict[str, int],
+        ascendant_house: int = 1,
     ) -> Dict[int, int]:
         """
         Calculate Bhinnashtakavarga (individual bindu points) for one planet.
@@ -173,7 +174,7 @@ class AshtakavargaEngine:
         # separate benefic addition or malefic subtraction phase.
         for reference_name, relative_houses in rules.items():
             if reference_name == "Ascendant":
-                reference_house = 1
+                reference_house = ascendant_house
             else:
                 reference_house = all_planet_houses.get(reference_name)
                 if reference_house is None:
@@ -341,7 +342,7 @@ class AshtakavargaEngine:
             if planet_name in all_planet_houses:
                 planet_house = all_planet_houses[planet_name]
                 bhinnashtakavarga[planet_name] = cls._calculate_planet_bindu(
-                    planet, planet_house, all_planet_houses
+                    planet, planet_house, all_planet_houses, ascendant_house
                 )
 
         # 2. Lagna bindu
@@ -351,6 +352,9 @@ class AshtakavargaEngine:
 
         # 3. Sarvashtakavarga (sum of 7 planets)
         sarva = cls.calculate_sarvashtakavarga(bhinnashtakavarga)
+        required_planets = {"Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn"}
+        if required_planets.issubset(bhinnashtakavarga) and sum(sarva.values()) != 337:
+            raise AssertionError(f"Sarvashtakavarga bindu checksum must be 337, got {sum(sarva.values())}")
 
         # 4. Samudaya Ashtakavarga (including Lagna)
         samudaya = {h: sarva[h] + bhinnashtakavarga["Lagna"].get(h, 0)
@@ -397,19 +401,22 @@ class AshtakavargaEngine:
         - 5-6 bindus: Benefic transit
         - 7-8 bindus: Very benefic transit
         """
+        if not 1 <= transiting_house <= 12:
+            raise ValueError("transiting_house must be in 1..12")
         sarva = ashtakavarga.sarvashtakavarga
-        bindu = sarva.get(transiting_house, 0)
-
-        if bindu <= 18:
-            return "Very Malefic"
-        elif bindu <= 24:
-            return "Malefic"
-        elif bindu <= 30:
-            return "Neutral"
-        elif bindu <= 36:
-            return "Benefic"
+        bav = ashtakavarga.bhinnashtakavarga.get(transiting_planet)
+        if bav is None:
+            raise ValueError(f"No Bhinnashtakavarga found for {transiting_planet!r}")
+        bindu = bav.get(transiting_house, 0)
+        if bindu <= 2:
+            effect = "Very Malefic"
+        elif bindu <= 4:
+            effect = "Neutral"
+        elif bindu <= 6:
+            effect = "Benefic"
         else:
-            return "Very Benefic"
+            effect = "Very Benefic"
+        return f"{effect} (BAV {bindu}/8; SAV {sarva.get(transiting_house, 0)}/56)"
 
 
 # ============================================================
@@ -444,8 +451,8 @@ if __name__ == "__main__":
         bar = "█" * result.sarvashtakavarga[h]
         print(f"  House {h:2d}: {result.sarvashtakavarga[h]:2d} bindus |{bar}")
 
-    print(f"\nStrongest House: {result.strongest_house} ({result.sarvashtakavarga[result.strongest_house]} bindus)")
-    print(f"Weakest House: {result.weakest_house} ({result.sarvashtakavarga[result.weakest_house]} bindus)")
+    print(f"\nStrongest House: {result.strongest_sign} ({result.sarvashtakavarga[result.strongest_house]} bindus)")
+    print(f"Weakest House: {result.weakest_sign} ({result.sarvashtakavarga[result.weakest_house]} bindus)")
     print(f"Average Bindus: {result.average_bindus}")
 
     print("\nTrikona Shodhana:", dict(sorted(result.trikona_shodhana.items())))

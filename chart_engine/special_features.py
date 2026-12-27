@@ -17,6 +17,7 @@ References: BPHS Chapters 7, 47, 80-83; Jataka Parijata
 """
 
 from typing import Dict, List, Optional, Tuple, Set
+from chart_engine.angle_utils import normalize_deg
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -170,10 +171,8 @@ class SpecialFeaturesEngine:
             indicators.append("Sun-Saturn conjunction")
         if "Saturn" in planet_houses and "Rahu" in planet_houses and planet_houses["Saturn"] == planet_houses.get("Rahu", -1):
             indicators.append("Saturn-Rahu conjunction")
-        if "Sun" in planet_houses and planet_houses["Sun"] in {6, 8, 12}:
-            indicators.append("Sun in Dusthana (6/8/12)")
-        if "Rahu" in planet_houses and planet_houses["Rahu"] in {5, 9}:
-            indicators.append("Rahu in 5th or 9th")
+        # Dusthana placement alone is insufficient to diagnose Pitra Dosha;
+        # require an explicit Sun/Saturn/Rahu conjunction or affliction.
 
         return {"has_pitra_dosha": len(indicators) > 0, "indicators": indicators,
                 "severity": "Severe" if len(indicators) >= 3 else ("Moderate" if len(indicators) >= 2 else ("Mild" if len(indicators) == 1 else "None"))}
@@ -184,11 +183,12 @@ class SpecialFeaturesEngine:
     @staticmethod
     def calculate_upagrahas(sun_lon: float) -> Dict[str, float]:
         """Calculate 7 Upagrahas from Sun's longitude."""
-        dhooma = (sun_lon + 133.3333) % 360
-        vyatipata = (360 - dhooma + 180) % 360
-        parivesha = (vyatipata + 180) % 360
-        indrachapa = (360 - parivesha) % 360
-        upaketu = (indrachapa + 16.6667) % 360
+        sun_lon = normalize_deg(sun_lon)
+        dhooma = normalize_deg(sun_lon + 133.33333333333334)
+        vyatipata = normalize_deg(360.0 - dhooma)
+        parivesha = normalize_deg(vyatipata + 180.0)
+        indrachapa = normalize_deg(360.0 - parivesha)
+        upaketu = normalize_deg(sun_lon + 330.0)
         gulika = (sun_lon + 150) % 360
         kala = (sun_lon + 180) % 360
 
@@ -311,7 +311,7 @@ class SpecialFeaturesEngine:
         if nakshatra_indices is None:
             nakshatra_indices = {p: int(lon // (360 / 27)) for p, lon in planet_longitudes.items()}
 
-        moon_sign_idx = int(moon_lon // 30)
+        moon_sign_idx = int(normalize_deg(moon_lon) // 30)
 
         # 1. Sade Sati
         sade_sati = cls.analyze_sade_sati(moon_sign_idx, saturn_transit_sign)
