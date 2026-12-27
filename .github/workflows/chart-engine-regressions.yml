@@ -1,0 +1,29 @@
+name: Chart engine regression tests
+
+on:
+  push:
+    branches: ["bugfix/**"]
+    paths:
+      - "chart_engine/**"
+      - "tests/**"
+      - ".github/workflows/chart-engine-regressions.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "chart_engine/**"
+      - "tests/**"
+      - ".github/workflows/chart-engine-regressions.yml"
+
+jobs:
+  chart-engine-regressions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - name: Install focused test dependencies
+        run: python -m pip install --upgrade pip pytest "pydantic>=2" pyswisseph pytz matplotlib
+      - name: Run chart-engine regression tests
+        run: python -m pytest -q tests/test_chart_engine_regressions.py
