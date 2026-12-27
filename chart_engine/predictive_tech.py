@@ -319,7 +319,7 @@ class PredictiveTechEngine:
         }
 
         # 7. Ayanamsa options
-        ayanamsa_opts = {name: get_ayanamsa(name, current_year) for name in AYANAMSAS}
+        ayanamsa_opts = {name: get_ayanamsa(name, current_year) for name in AYANAMSA_MODES}
 
         # 8. House system options
         house_opts = {k: k for k in HOUSE_SYSTEMS}

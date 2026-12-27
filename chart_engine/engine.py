@@ -212,7 +212,7 @@ class AstroEngine:
 
         # Phase 6: Transit Overlays
         from chart_engine.transits import TransitEngine
-        transit_snapshot = TransitEngine.get_current_transit_snapshot(reference_time_utc)
+        transit_snapshot = TransitEngine.get_current_transit_snapshot(reference_time_utc, node_mode=node_model)
         current_transits = transit_snapshot["signs"]
         transit_longitudes = transit_snapshot["longitudes"]
         natal_ascendant_index = ZODIAC_ORDER.index(ascendant_sign)
