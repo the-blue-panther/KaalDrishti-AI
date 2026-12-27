@@ -89,9 +89,10 @@ DUAL_SIGNS = {2, 5, 8, 11}    # Gemini=2, Virgo=5, Sagittarius=8, Pisces=11
 # Secondary Argala: planets in 12th, 10th, 3rd counter the obstruction
 # Special Argala: planets in 5th, 8th, 9th add extra influence
 
-PRIMARY_ARGALA_HOUSES = [2, 4, 11]
-SECONDARY_ARGALA_HOUSES = [12, 10, 3]
-SPECIAL_ARGALA_HOUSES = [5, 8, 9]
+PRIMARY_ARGALA_HOUSES = (2, 4, 11)
+VIRODHA_ARGALA_HOUSES = (12, 10, 3)
+SPECIAL_ARGALA_HOUSES = (5,)
+SPECIAL_VIRODHA_HOUSE = 9
 
 
 @dataclass
@@ -272,23 +273,45 @@ class JaiminiSystem:
     # ================================================================
     @classmethod
     def calculate_argala(cls, planet_houses: Dict[str, int]) -> ArgalaResult:
-        """Calculate Argala for all 12 houses."""
-        primary = {h: [] for h in range(1, 13)}
-        secondary = {h: [] for h in range(1, 13)}
-        special = {h: [] for h in range(1, 13)}
+        """Calculate Argala and resolve classical Virodha obstruction pairs.
+
+        The serialized "secondary" key is retained for compatibility, but
+        contains Virodha Argala (12th, 10th and 3rd), not secondary Argala.
+        """
+        primary = {house: [] for house in range(1, 13)}
+        virodha = {house: [] for house in range(1, 13)}
+        special = {house: [] for house in range(1, 13)}
+        special_virodha = {house: [] for house in range(1, 13)}
 
         for house in range(1, 13):
-            for p_name, p_house in planet_houses.items():
-                diff = ((p_house - house) % 12) + 1
+            for planet, occupied_house in planet_houses.items():
+                if not 1 <= int(occupied_house) <= 12:
+                    raise ValueError(f"Invalid house for {planet}: {occupied_house}")
+                relative = ((int(occupied_house) - house) % 12) + 1
+                record = {"planet": planet, "from_house": relative}
+                if relative in PRIMARY_ARGALA_HOUSES:
+                    primary[house].append(record)
+                elif relative in VIRODHA_ARGALA_HOUSES:
+                    virodha[house].append(record)
+                elif relative in SPECIAL_ARGALA_HOUSES:
+                    special[house].append(record)
+                elif relative == SPECIAL_VIRODHA_HOUSE:
+                    special_virodha[house].append(record)
 
-                if diff in PRIMARY_ARGALA_HOUSES:
-                    primary[house].append({"planet": p_name, "from_house": diff})
-                if diff in SECONDARY_ARGALA_HOUSES:
-                    secondary[house].append({"planet": p_name, "from_house": diff})
-                if diff in SPECIAL_ARGALA_HOUSES:
-                    special[house].append({"planet": p_name, "from_house": diff})
+        for house in range(1, 13):
+            # 12th obstructs 2nd, 10th obstructs 4th, 3rd obstructs 11th.
+            pairs = ((2, 12), (4, 10), (11, 3))
+            remaining = []
+            for argala_house, virodha_house in pairs:
+                argala_records = [r for r in primary[house] if r["from_house"] == argala_house]
+                obstruction_records = [r for r in virodha[house] if r["from_house"] == virodha_house]
+                if len(argala_records) > len(obstruction_records):
+                    remaining.extend(argala_records)
+            primary[house] = remaining
+            if len(special[house]) <= len(special_virodha[house]):
+                special[house] = []
 
-        return ArgalaResult(primary=primary, secondary=secondary, special=special)
+        return ArgalaResult(primary=primary, secondary=virodha, special=special)
 
     # ================================================================
     # 5. MASTER METHOD
@@ -300,9 +323,12 @@ class JaiminiSystem:
                       house_lords: Optional[Dict[int, str]] = None) -> JaiminiResult:
         """Calculate complete Jaimini system."""
         if house_lords is None:
-            lords = ["Mars", "Venus", "Mercury", "Moon", "Sun", "Mercury",
-                     "Venus", "Mars", "Jupiter", "Saturn", "Saturn", "Jupiter"]
-            house_lords = {i + 1: lords[i] for i in range(12)}
+            zodiac_lords = ["Mars", "Venus", "Mercury", "Moon", "Sun", "Mercury",
+                            "Venus", "Mars", "Jupiter", "Saturn", "Saturn", "Jupiter"]
+            house_lords = {
+                house: zodiac_lords[(asc_sign_idx + house - 1) % 12]
+                for house in range(1, 13)
+            }
 
         karakas = cls.calculate_chara_karakas(planet_longitudes)
         arudha = cls.calculate_arudhas(asc_sign_idx, planet_houses, house_lords)
