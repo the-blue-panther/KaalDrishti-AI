@@ -30,7 +30,7 @@ class Planet(str, Enum):
     KETU = "Ketu"
 
 BENEFICS = {Planet.JUPITER, Planet.VENUS, Planet.MERCURY, Planet.MOON}
-MALEFICS = {Planet.SUN, Planet.MARS, Planet.SATURN}
+MALEFICS = {Planet.SUN, Planet.MARS, Planet.SATURN, Planet.RAHU, Planet.KETU}
 
 SPECIAL_ASPECTS: Dict[Planet, List[int]] = {
     Planet.SUN: [],
