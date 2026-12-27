@@ -20,18 +20,18 @@ class TransitEngine:
         return jd_epoch + (utc_instant - unix_epoch).total_seconds() / 86400.0
 
     @staticmethod
-    def get_current_transit_data(reference_time: datetime | None = None) -> tuple[dict, dict]:
+    def get_current_transit_data(reference_time: datetime | None = None, node_mode: str = 'mean') -> tuple[dict, dict]:
         """
         Calculates planetary transit signs for one explicit reference instant.
 
         Passing the reference time keeps a ChartState internally consistent:
         all time-dependent calculations are anchored to the same instant.
         """
-        snapshot = TransitEngine.get_current_transit_snapshot(reference_time)
+        snapshot = TransitEngine.get_current_transit_snapshot(reference_time, node_mode=node_mode)
         return snapshot["signs"], snapshot["longitudes"]
 
     @staticmethod
-    def get_current_transit_snapshot(reference_time: datetime | None = None) -> dict:
+    def get_current_transit_snapshot(reference_time: datetime | None = None, node_mode: str = 'mean') -> dict:
         """Return auditable transit sign/longitude/latitude/speed/flag maps."""
         now_utc = (
             datetime.now(timezone.utc)
@@ -42,7 +42,7 @@ class TransitEngine:
         jd_ut = TransitEngine._julian_day_ut(now_utc)
 
         # Get raw states (which automatically locks to Lahiri Sidereal in our config)
-        raw_states = AstronomyCore.calculate_raw_state(jd_ut)
+        raw_states = AstronomyCore.calculate_raw_state(jd_ut, node_mode=node_mode)
 
         # Transform to Astrological positions
         astrological_positions = CoordinateTransformer.transform_to_astrological(raw_states)
@@ -69,9 +69,9 @@ class TransitEngine:
         }
 
     @staticmethod
-    def get_current_transits(reference_time: datetime | None = None) -> dict:
+    def get_current_transits(reference_time: datetime | None = None, node_mode: str = 'mean') -> dict:
         """Backwards-compatible sign-only view of current transit data."""
-        transit_map, _ = TransitEngine.get_current_transit_data(reference_time)
+        transit_map, _ = TransitEngine.get_current_transit_data(reference_time, node_mode=node_mode)
         return transit_map
 
     @staticmethod
@@ -82,6 +82,7 @@ class TransitEngine:
         *,
         sample_hours: float = 12.0,
         tolerance_seconds: float = 1.0,
+        node_mode: str = 'mean',
     ) -> list[dict]:
         """Find sidereal rashi ingresses on (start_utc, end_utc].
 
@@ -107,7 +108,7 @@ class TransitEngine:
         def state_at(instant: datetime) -> tuple[str, float]:
             utc_instant = TransitEngine._normalize_utc(instant, argument_name="instant")
             state = AstronomyCore.calculate_one_raw_state(
-                TransitEngine._julian_day_ut(utc_instant), planet_key
+                TransitEngine._julian_day_ut(utc_instant), planet_key, node_mode=node_mode
             )
             sign_index = int(state.longitude_ecliptic // 30.0)
             return ZODIAC_ORDER[sign_index].value, state.longitude_ecliptic
