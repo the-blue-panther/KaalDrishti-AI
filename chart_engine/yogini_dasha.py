@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from chart_engine.angle_utils import normalize_deg, partition_index
+from chart_engine.constants import DAYS_IN_YEAR
 
 YOGINI_LORDS = [
     ("Mangala", 1), ("Pingala", 2), ("Dhanya", 3), ("Bhramari", 4),
@@ -25,7 +26,6 @@ class YoginiDasha:
         balance_years = fraction_remaining * lord_years
 
         timeline = []
-        DAYS_IN_YEAR = 365.2425
         current_date = (birth_datetime.replace(tzinfo=timezone.utc)
                         if birth_datetime.tzinfo is None or birth_datetime.utcoffset() is None
                         else birth_datetime.astimezone(timezone.utc))
@@ -38,6 +38,8 @@ class YoginiDasha:
             "lord": birth_lord,
             "start": first_dasha_start.strftime("%d-%b, %Y"),
             "end": first_dasha_end.strftime("%d-%b, %Y"),
+            "start_exact": first_dasha_start.isoformat(),
+            "end_exact": first_dasha_end.isoformat(),
             "duration_years": lord_years,
             "balance_years": balance_years
         })
