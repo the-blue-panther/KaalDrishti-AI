@@ -170,3 +170,25 @@ def test_yogini_generates_three_full_cycles_with_utc_iso_boundaries():
     assert len(timeline) == 25
     assert timeline[0]["start_exact"].endswith("+00:00")
     assert timeline[-1]["end_exact"].endswith("+00:00")
+
+
+
+def test_engine_generates_complete_kolkata_chart_without_silent_component_crash():
+    from chart_engine.engine import AstroEngine
+
+    chart = AstroEngine().generate_chart(
+        "1990-12-01 10:30:00",
+        "Asia/Kolkata",
+        22.5726,
+        88.3639,
+        reference_time_utc=datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc),
+        gender="Male",
+        location_name="Kolkata",
+    )
+    assert chart.metadata.ascendant_longitude >= 0.0
+    assert chart.metadata.ascendant_longitude < 360.0
+    assert chart.panchang["vaar_index"] in range(7)
+    assert chart.birth.gender == "Male"
+    assert "Mahabhagya" in str(chart.yogas)
+    assert "additional_dashas" in chart.metadata.component_status
+    assert chart.dasha_timeline["Vimshottari"]
