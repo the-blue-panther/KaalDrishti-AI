@@ -14,7 +14,7 @@ Reference: KP Readers 1-6 by K.S. Krishnamurti
 
 from typing import Dict, List, Tuple, Optional
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 import swisseph as swe
 from chart_engine.angle_utils import normalize_deg, partition_index
 from chart_engine.core_config import swiss_ephemeris_session

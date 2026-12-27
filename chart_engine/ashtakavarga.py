@@ -451,8 +451,8 @@ if __name__ == "__main__":
         bar = "█" * result.sarvashtakavarga[h]
         print(f"  House {h:2d}: {result.sarvashtakavarga[h]:2d} bindus |{bar}")
 
-    print(f"\nStrongest House: {result.strongest_sign} ({result.sarvashtakavarga[result.strongest_house]} bindus)")
-    print(f"Weakest House: {result.weakest_sign} ({result.sarvashtakavarga[result.weakest_house]} bindus)")
+    print(f"\nStrongest Sign: {result.strongest_sign} ({result.sarvashtakavarga[result.strongest_sign]} bindus)")
+    print(f"Weakest Sign: {result.weakest_sign} ({result.sarvashtakavarga[result.weakest_sign]} bindus)")
     print(f"Average Bindus: {result.average_bindus}")
 
     print("\nTrikona Shodhana:", dict(sorted(result.trikona_shodhana.items())))
