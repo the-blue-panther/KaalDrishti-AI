@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
 import math
 
-DAYS_IN_DASHA_YEAR = 365.2425
+from chart_engine.constants import DAYS_IN_YEAR
+
+DAYS_IN_DASHA_YEAR = DAYS_IN_YEAR
 
 # Lord sequence and nominal Vimshottari durations in years (total = 120).
 # This implementation uses a fixed 365.2425-day year for date conversion.
@@ -14,10 +16,10 @@ DASHA_LORDS = [
 
 
 def _utc_naive(value: datetime) -> datetime:
-    """Normalize timeline instants to naive UTC for legacy ISO serialization."""
-    if value.tzinfo is not None:
-        return value.astimezone(timezone.utc).replace(tzinfo=None)
-    return value
+    """Backward-compatible helper; normalize timeline instants to aware UTC."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 def _exact_iso(value: datetime) -> str:
@@ -31,8 +33,9 @@ class VimshottariDasha:
         Derives the 120-year chronological Vimshottari timeline strictly from the sidereal
         Ecliptic Nakshatra bounds and fractional birth balances.
         """
-        if not 0.0 <= moon_longitude_sidereal < 360.0:
-            raise ValueError("moon_longitude_sidereal must be in [0, 360)")
+        if not math.isfinite(float(moon_longitude_sidereal)):
+            raise ValueError("moon_longitude_sidereal must be finite")
+        moon_longitude_sidereal %= 360.0
         if not isinstance(birth_datetime, datetime):
             raise TypeError("birth_datetime must be a datetime")
         birth_datetime = _utc_naive(birth_datetime)
