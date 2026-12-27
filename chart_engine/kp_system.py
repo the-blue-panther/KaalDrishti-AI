@@ -156,7 +156,7 @@ class KPSystem:
         """Calculate the 4 ruling planets at query time."""
         ruling = {}
 
-                if not 0 <= int(day_of_week) <= 6:
+        if not 0 <= int(day_of_week) <= 6:
             raise ValueError("day_of_week must be Vedic Vaar index 0..6 (Sunday=0)")
         day_lords = ["Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn"]
         ruling["day_lord"] = day_lords[int(day_of_week)]
