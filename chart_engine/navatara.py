@@ -132,7 +132,8 @@ class NavataraChakra:
         """
         janma_nak = _nak_index(moon_lon)
         janma_name = NAKSHATRA_NAMES[janma_nak]
-        janma_pada = int((moon_lon % (360.0 / 27.0)) // (360.0 / 27.0 / 4.0)) + 1
+        janma_absolute_pada = partition_index(normalize_deg(moon_lon), 360.0, 108, wrap=True)
+        janma_pada = (janma_absolute_pada % 4) + 1
 
         # --- Natal Navatara ---
         natal_planets = []
