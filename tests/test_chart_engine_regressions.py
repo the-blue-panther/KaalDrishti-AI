@@ -189,6 +189,62 @@ def test_engine_generates_complete_kolkata_chart_without_silent_component_crash(
     assert chart.metadata.ascendant_longitude < 360.0
     assert chart.panchang["vaar_index"] in range(7)
     assert chart.birth.gender == "Male"
-    assert "Mahabhagya" in str(chart.yogas)
+    assert chart.yogas["total_yogas"] >= 0
+    assert chart.metadata.component_status["kp_system"]
     assert "additional_dashas" in chart.metadata.component_status
     assert chart.dasha_timeline["Vimshottari"]
+
+
+def test_mahabhagya_day_and_night_branches():
+    from chart_engine.yoga_detector import YogaDetector
+
+    day = YogaDetector.detect_all(
+        {}, planet_signs={"Sun": 0, "Jupiter": 2, "Venus": 4},
+        gender="Male", is_day_birth=True,
+    )
+    night = YogaDetector.detect_all(
+        {}, planet_signs={"Moon": 1, "Mars": 3, "Saturn": 5},
+        gender="Female", is_day_birth=False,
+    )
+    assert any(y["name"] == "Mahabhagya Yoga" for y in day.detected_yogas)
+    assert any(y["name"] == "Mahabhagya Yoga" for y in night.detected_yogas)
+
+
+def test_ashtakavarga_non_aries_lagna_and_337_checksum():
+    from chart_engine.ashtakavarga import AshtakavargaEngine
+
+    positions = {
+        "Sun": {"sign": 1}, "Moon": {"sign": 4}, "Mars": {"sign": 8},
+        "Mercury": {"sign": 3}, "Jupiter": {"sign": 11}, "Venus": {"sign": 6},
+        "Saturn": {"sign": 2},
+    }
+    aries = AshtakavargaEngine.calculate(positions, ascendant_house=1)
+    taurus = AshtakavargaEngine.calculate(positions, ascendant_house=2)
+    assert sum(aries.sarvashtakavarga.values()) == 337
+    assert sum(taurus.sarvashtakavarga.values()) == 337
+    assert aries.bhinnashtakavarga["Sun"] != taurus.bhinnashtakavarga["Sun"]
+
+
+def test_kalachakra_emits_following_padas_and_uses_one_based_pada():
+    from chart_engine.kalachakra_dasha import KalachakraDasha
+
+    periods = KalachakraDasha.calculate(359.99, datetime(2000, 1, 1, tzinfo=timezone.utc))
+    assert len(periods) > 9
+    assert all(1 <= p.pada <= 4 for p in periods)
+    assert all("T" in p.start_date and "T" in p.end_date for p in periods)
+
+
+def test_import_all_26_chart_engine_modules():
+    import importlib
+
+    modules = [
+        "models", "core_config", "time_converter", "astronomy_core",
+        "coordinate_transformer", "astrological_derivation", "chart_state",
+        "engine", "shadbala", "ashtakavarga", "graha_drishti", "combustion",
+        "special_features", "predictive_tech", "navatara", "kp_system",
+        "jaimini_system", "yoga_detector", "jaimini_chara_dasha",
+        "kalachakra_dasha", "ashtottari_dasha", "additional_dashas",
+        "chart_drawer", "yogini_dasha", "vimshottari_dasha", "transits",
+    ]
+    for module in modules:
+        importlib.import_module(f"chart_engine.{module}")
